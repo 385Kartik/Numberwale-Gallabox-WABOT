@@ -17,6 +17,7 @@ import { createRazorpayPaymentLink, fetchProductByNumber, fetchCustomerOrders } 
 import { sendToGallabox, sendGallaboxDocument, unassignConversation, addGallaboxTag, removeGallaboxTag, postGallaboxNote } from './utils/gallabox.js';
 import { formatProducts, cleanCustomerName, isValidHumanName, parseNameAndPincode, extract10DigitNumber, stripThinkTags, isCustomSoftwareQuery, isCustomSoftwareQuoteQuery, scrubDevoraName } from './utils/aiAgent.js';
 import { validateIndianPincode } from './utils/pincodeValidator.js';
+import { fetchOfficeStatusFromCRM, getOfficeHoursStatus } from './utils/workingHoursHelper.js';
 
 function extractNameAndPincode(userMessage, existingName = null) {
   return parseNameAndPincode(userMessage, existingName);
@@ -583,6 +584,48 @@ export default async function handler(req, res) {
     }
 
     if (agentRegex.test(lowerMsg)) {
+      // Office calendar check: if the office is closed (Sunday / leave / holiday / outside hours),
+      // don't promise "2 minutes". Log the request for executives and tell the customer when they'll connect.
+      const officeStatus = await fetchOfficeStatusFromCRM().catch(() => getOfficeHoursStatus([]));
+      if (!officeStatus.isOpen) {
+        const convIdClosed = body?.conversationId || body?.data?.conversationId || body?.request?.data?.conversationId || '';
+        if (convIdClosed) {
+          saveConversationId(customerPhone, convIdClosed).catch(() => {});
+        }
+        const ADMIN_API_CLOSED = process.env.ADMIN_API_URL || process.env.MAIN_API_URL || 'https://api.numberwale.com';
+        const ADMIN_SECRET_CLOSED = process.env.ADMIN_BOT_SECRET || process.env.ADMIN_SECRET || '';
+        fetch(`${ADMIN_API_CLOSED}/api/v1/gallabox-bot/request-agent`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-bot-secret': ADMIN_SECRET_CLOSED },
+          body: JSON.stringify({
+            phone: customerPhone,
+            name: customerContext.name || '',
+            pincode: customerContext.pinCode || '',
+            pinCode: customerContext.pinCode || '',
+            language: customerContext.language || 'English',
+            activeFilters: customerContext.activeFilters || {},
+            conversationId: convIdClosed,
+            isUrgent: false,
+            reason: `Customer requested human executive (office closed: ${officeStatus.reason || 'non-working hours'})`
+          })
+        }).then(r => console.log(`[Webhook] Admin notified for agent request (office closed): ${r.status}`))
+          .catch(e => console.error(`[Webhook] Admin notification failed:`, e.message));
+
+        const when = `${officeStatus.nextWorkingDay || 'tomorrow'} ${officeStatus.nextWorkingTime || '10:00 AM'}`;
+        const why = officeStatus.isNonWorkingDay ? (officeStatus.reason || 'office holiday') : 'outside office hours';
+        const closedLang = customerContext.language || 'English';
+        let closedReply;
+        if (closedLang === 'English') {
+          closedReply = `Your request has been noted. 👨‍💻 Our office is currently closed (${why}), so our executives will connect with you on ${when}.\n\nIn the meantime, feel free to ask me anything or search numbers!`;
+        } else if (closedLang === 'Hindi') {
+          closedReply = `आपकी request नोट कर ली गई है। 👨‍💻 हमारा ऑफिस अभी बंद है (${why}), इसलिए हमारे executives आपसे ${when} को connect करेंगे।\n\nतब तक आप मुझसे कुछ भी पूछ सकते हैं या नंबर सर्च कर सकते हैं!`;
+        } else {
+          closedReply = `Aapki request note kar li gayi hai. 👨‍💻 Hamara office abhi band hai (${why}), isliye hamare executives aapse ${when} ko connect karenge.\n\nTab tak aap mujhse kuch bhi pooch sakte hain ya numbers search kar sakte hain!`;
+        }
+        await sendToGallabox(customerPhone, closedReply, channelID);
+        return res.status(200).json({ success: true, reason: 'agent_requested_office_closed' });
+      }
+
       pauseBot(customerPhone);
       await updateCustomerInfo(customerPhone, { botState: 'PAUSED', agentReplied: false });
 

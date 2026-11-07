@@ -10,7 +10,7 @@
 
 let cachedOfficeStatus = null;
 let cacheExpiresAt = 0;
-const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes cache
+const CACHE_TTL_MS = 60 * 1000; // 1 minute cache so calendar edits reach Eva quickly
 
 export function parseTimeToMinutes(timeStr, defaultMinutes = 0) {
   if (!timeStr || typeof timeStr !== 'string') return defaultMinutes;
@@ -304,10 +304,17 @@ export function getOfficeHoursStatus(holidays = [], dateInput = new Date()) {
 /**
  * Fetch office status and active holidays from CRM server with 5-minute cache.
  */
+// The cache only stores the holiday list; open/closed is always re-evaluated against "now"
+// so a cached status never goes stale (e.g. showing "open" after 7 PM).
+function withLiveStatus(cached) {
+  const holidays = Array.isArray(cached?.activeHolidays) ? cached.activeHolidays : [];
+  return { ...cached, ...getOfficeHoursStatus(holidays), activeHolidays: holidays };
+}
+
 export async function fetchOfficeStatusFromCRM(forceRefresh = false) {
   const now = Date.now();
   if (!forceRefresh && cachedOfficeStatus && now < cacheExpiresAt) {
-    return cachedOfficeStatus;
+    return withLiveStatus(cachedOfficeStatus);
   }
 
   const API_URL = process.env.ADMIN_API_URL || process.env.MAIN_API_URL || 'https://api.numberwale.com';
@@ -317,7 +324,7 @@ export async function fetchOfficeStatusFromCRM(forceRefresh = false) {
     if (res.data && res.data.success) {
       cachedOfficeStatus = res.data;
       cacheExpiresAt = now + CACHE_TTL_MS;
-      return cachedOfficeStatus;
+      return withLiveStatus(cachedOfficeStatus);
     }
   } catch (err) {
     // Fallback gracefully without breaking bot
@@ -333,5 +340,5 @@ export async function fetchOfficeStatusFromCRM(forceRefresh = false) {
     activeHolidays: []
   };
   cacheExpiresAt = now + 60 * 1000; // Retry in 1 minute on failure
-  return cachedOfficeStatus;
+  return withLiveStatus(cachedOfficeStatus);
 }
