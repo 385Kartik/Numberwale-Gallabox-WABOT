@@ -46,6 +46,7 @@ const CustomerBotProfileSchema = new mongoose.Schema({
   state: { type: String, default: null },
   name: { type: String, default: 'Unknown' },
   selfProvidedName: { type: Boolean, default: false },
+  gender: { type: String, default: null }, // 'female' | 'male', from the customer's own wording
   leadSynced: { type: Boolean, default: false },
   language: { type: String, default: null },
   dob: { type: String, default: null },
@@ -92,6 +93,7 @@ function getMemoryProfile(phone) {
       botState: 'NEW',
       name: 'Unknown',
       selfProvidedName: false,
+      gender: null,
       pinCode: null,
       leadSynced: false,
       language: null,
@@ -128,6 +130,7 @@ export async function getCustomerContext(phone, name) {
       botState: profile.botState || 'NEW',
       name: profile.name,
       selfProvidedName: profile.selfProvidedName || false,
+      gender: profile.gender || null,
       pinCode: profile.pinCode,
       city: profile.city || null,
       state: profile.state || null,
@@ -153,6 +156,7 @@ export async function getCustomerContext(phone, name) {
       botState: mem.botState || 'NEW',
       name: mem.name,
       selfProvidedName: mem.selfProvidedName || false,
+      gender: mem.gender || null,
       pinCode: mem.pinCode,
       city: mem.city || null,
       state: mem.state || null,
@@ -210,7 +214,7 @@ export async function storeBotMessageId(phone, messageId) {
  * If found, removes it from the list (consume once).
  */
 export async function isBotMessageId(phone, messageId) {
-  if (!phone || !messageId) return false;
+  if (!phone || typeof messageId !== 'string' || !messageId) return false;
   const mem = getMemoryProfile(phone);
   let foundInMem = false;
   if (mem.pendingBotMessages && mem.pendingBotMessages.includes(messageId)) {

@@ -15,8 +15,9 @@ import {
 } from './utils/analytics.js';
 import { createRazorpayPaymentLink, fetchProductByNumber, fetchCustomerOrders } from './utils/paymentUtils.js';
 import { sendToGallabox, sendGallaboxDocument, unassignConversation, addGallaboxTag, removeGallaboxTag, postGallaboxNote } from './utils/gallabox.js';
-import { formatProducts, cleanCustomerName, isValidHumanName, parseNameAndPincode, extract10DigitNumber, stripThinkTags, isCustomSoftwareQuery, isCustomSoftwareQuoteQuery, scrubDevoraName } from './utils/aiAgent.js';
+import { formatProducts, cleanCustomerName, isValidHumanName, parseNameAndPincode, extract10DigitNumber, stripThinkTags, isCustomSoftwareQuery, isCustomSoftwareQuoteQuery, scrubDevoraName, neutralizeGenderedAddress } from './utils/aiAgent.js';
 import { validateIndianPincode } from './utils/pincodeValidator.js';
+import { resolveCustomerGender } from './utils/genderDetector.js';
 import { fetchOfficeStatusFromCRM, getOfficeHoursStatus } from './utils/workingHoursHelper.js';
 
 function extractNameAndPincode(userMessage, existingName = null) {
@@ -368,6 +369,13 @@ export default async function handler(req, res) {
     const tContext = Date.now() - t0Context;
 
     customerContext.phone = customerPhone;
+
+    // Gender comes only from the customer's own wording; remember it for later turns
+    const gender = resolveCustomerGender(userMessage, customerContext.history, customerContext.gender);
+    if (gender !== (customerContext.gender || null)) {
+      customerContext.gender = gender;
+      updateCustomerInfo(customerPhone, { gender }).catch(() => {});
+    }
     customerContext.orders = customerOrdersData?.orders || [];
     customerContext.purchasedNumbers = customerOrdersData?.purchasedNumbers || [];
     customerContext.activeProducts = customerOrdersData?.activeProducts || [];
@@ -1310,6 +1318,7 @@ export default async function handler(req, res) {
       const tAi = Date.now() - t0Ai;
       let replyText = stripThinkTags(agentResult.reply || '');
       replyText = scrubDevoraName(replyText);
+      replyText = neutralizeGenderedAddress(replyText, customerContext.name, customerContext.language);
       const searchJSON = agentResult.searchJSON;
 
       if (!replyText || replyText.trim().length === 0) {
@@ -1405,7 +1414,11 @@ export default async function handler(req, res) {
       }
 
       // Save genuine bot text into history so LLM knows what it said in previous turns
-      const conversationalLog = stripThinkTags((agentResult.conversationalIntro || agentResult.reply || '').substring(0, 500));
+      const conversationalLog = neutralizeGenderedAddress(
+        stripThinkTags((agentResult.conversationalIntro || agentResult.reply || '').substring(0, 500)),
+        customerContext.name,
+        customerContext.language
+      );
 
       // Log interaction and save active filters + numerology profile
       await logInteraction({

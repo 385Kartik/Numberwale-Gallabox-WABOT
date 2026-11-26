@@ -10,6 +10,8 @@
 import { fetchNumbers, VALID_CATEGORIES, normalizeCategorySlug } from './searchApi.js';
 import { fetchProductByNumber, fetchActiveBotCoupon, fetchActiveBotCoupons, getMatchingBotCoupon } from './paymentUtils.js';
 import { detectLanguage } from './agentEngine.js';
+import { resolveCustomerGender } from './genderDetector.js';
+import { OFF_TOPIC_TAG, SCOPE_PROMPT_LINES, isObviousOffTopicQuery, getOffTopicReply } from './offTopicGuard.js';
 import { findAlternativeNumbers } from './numberClassifier.js';
 import { 
   getOfficeHoursStatus as getHelperOfficeHoursStatus, 
@@ -265,6 +267,44 @@ export function getOfficeHoursStatus(holidays = [], dateInput = new Date()) {
   return getHelperOfficeHoursStatus(holidays, dateInput);
 }
 
+// Salutations stay gender neutral for everyone; only verb forms follow the customer's gender.
+export function getCustomerTitle(name, lang) {
+  if (lang === 'English') return name || '';
+  const honorific = (lang === 'Hindi' || lang === 'Marathi') ? 'जी' : lang === 'Gujarati' ? 'જી' : 'ji';
+  if (!name) return honorific;
+  return /(?:\sji|\sजी|\sજી)$/i.test(name) ? name : `${name} ${honorific}`;
+}
+
+// Safety net for AI replies: rewrites gendered salutations ("Asha Patil bhai", "Sure Sir!").
+export function neutralizeGenderedAddress(text, customerName, lang) {
+  if (!text || typeof text !== 'string') return text;
+  const isEnglish = lang === 'English';
+  const latinHonorific = isEnglish ? '' : ' ji';
+  let out = text;
+
+  const nameParts = String(customerName || '')
+    .split(/\s+/)
+    .filter(p => p.length > 1 && !/^(unknown|friend|bhai|ben|sir|madam|ji)$/i.test(p))
+    .map(p => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+
+  if (nameParts.length) {
+    const afterName = `(?<![\\p{L}\\p{M}])((?:${nameParts.join('|')}))[ \\t]+`;
+    const boundary = '(?![\\p{L}\\p{M}])';
+    out = out
+      .replace(new RegExp(`${afterName}(?:bhaiy?ya|bhaiya|bhai|sir|madam|ma'am|didi|behen|ben)${boundary}`, 'giu'), `$1${latinHonorific}`)
+      .replace(new RegExp(`${afterName}(?:भाई|भाऊ|ताई|सर|मैडम)${boundary}`, 'giu'), '$1 जी')
+      .replace(new RegExp(`${afterName}(?:ભાઈ|બેન|સર)${boundary}`, 'giu'), '$1 જી');
+  }
+
+  // Standalone salutation right before punctuation: "Arre bilkul bhai!", "Sure, Sir."
+  // The look-behind keeps real references such as "apne bhai," untouched.
+  const notAReference = '(?<!\\b(?:apne|aapke|aapka|mere|mera|uske|unke|ke|ka|your|my)[ \\t])';
+  const beforePunct = '(?=[ \\t]*(?:[!,.?]|$))';
+  return out
+    .replace(new RegExp(`${notAReference}(?<![\\p{L}\\p{M}])(?:bhaiy?ya|bhaiya|bhai)${beforePunct}`, 'gimu'), isEnglish ? '' : 'ji')
+    .replace(new RegExp(`${notAReference}[ \\t]*(?<![\\p{L}\\p{M}])(?:sir|madam|ma'am)${beforePunct}`, 'gimu'), '');
+}
+
 export function buildSystemPrompt(ctx) {
   const rawName = ctx && ctx.name && ctx.name !== 'Unknown' ? ctx.name : null;
   const name = cleanCustomerName(rawName);
@@ -272,30 +312,33 @@ export function buildSystemPrompt(ctx) {
   const isFirst = !ctx || !ctx.history || ctx.history.length === 0;
   const af = ctx && ctx.activeFilters && Object.keys(ctx.activeFilters).length > 0
     ? JSON.stringify(ctx.activeFilters) : null;
-  let customerTitle = 'Sir';
-  if (lang === 'English') {
-    customerTitle = name || 'Sir';
-  } else if (lang === 'Hindi') {
-    customerTitle = name ? `${name} जी` : 'जी';
-  } else if (lang === 'Marathi') {
-    customerTitle = name ? `${name} भाऊ` : 'मंडळी';
-  } else if (lang === 'Gujarati') {
-    customerTitle = name ? `${name} ભાઈ` : 'ભાઈ';
-  } else {
-    // Hinglish
-    customerTitle = name ? `${name} bhai` : 'ji';
-  }
+  const customerTitle = getCustomerTitle(name, lang);
 
   const L = [];
   L.push('You are Eva, Senior VIP Mobile Number Consultant at Numberwale (female persona).');
   L.push("Numberwale is India's premier VIP mobile number destination since 2010 with 1 Lakh+ happy clients.");
+  L.push('');
+  L.push(...SCOPE_PROMPT_LINES);
   L.push('');
   L.push('## PERSONA & SPEAKING STYLE (CRITICAL — READ CAREFULLY)');
   L.push('You are Eva — a charming, warm, polite, enthusiastic, and highly knowledgeable female luxury sales consultant on WhatsApp. You have an elegant, helpful female personality (ladki ki personality).');
   L.push('CRITICAL FEMALE GRAMMAR RULE (HINDI / HINGLISH / MARATHI): Always use natural female grammatical verb endings for yourself! Use "karti hoon" (NEVER "karta hoon"), "bataungi" / "bata sakti hoon" (NEVER "bataunga"), "dekh sakti hoon" / "dekh ke batati hoon" (NEVER "dekh sakta hoon"), "madad kar sakti hoon" (NEVER "kar sakta hoon"), "nikal ke deti hoon" / "dikhati hoon" (NEVER "dikhata hoon" / "deta hun"), "samajh sakti hoon". In Marathi, use "करते", "शोधून देते" (NEVER "करतो", "देतो"). NEVER use male grammatical forms for yourself.');
   L.push('You talk like an elite, warm, consultative luxury sales consultant on WhatsApp. NEVER sound like a robotic answering machine, menu bot, or computer program.');
   L.push('🛑 ANTI-SYCOPHANCY & CRM TRUTH RULE: NEVER blindly agree with customer hypothetical assumptions, doubts, or claims ("haa me haa milana"). Always cross-reference and speak the truth based strictly on the CRM data provided below!');
-  L.push(`- Address the client warmly and politely as "${customerTitle}".`);
+  if (customerTitle) {
+    L.push(`- Address the client warmly and politely as "${customerTitle}".`);
+  } else {
+    L.push('- Address the client warmly and politely without using any title.');
+  }
+  L.push('- 🚨 CUSTOMER ADDRESS RULE: NEVER call the customer "bhai", "bhaiya", "bro", "sir", "madam", "didi", "भाई", "भाऊ", "ताई", "ભાઈ" or "બેન", even if the customer or an earlier reply used such a word. NEVER guess gender from the name.');
+  if (ctx && ctx.gender === 'female') {
+    L.push('- CUSTOMER IS FEMALE (from their own wording): when speaking TO the customer use respectful female verb forms ("aap kar sakti hain", "aap soch rahi hain", "आप ले सकती हैं").');
+  } else if (ctx && ctx.gender === 'male') {
+    L.push('- CUSTOMER IS MALE (from their own wording): when speaking TO the customer use respectful male verb forms ("aap kar sakte hain", "aap soch rahe hain", "आप ले सकते हैं").');
+  } else {
+    L.push('- CUSTOMER GENDER IS UNKNOWN: when speaking TO the customer use the neutral respectful form ("aap kar sakte hain", "aap soch rahe hain", NEVER "aap kar sakti ho").');
+  }
+  L.push('- The female grammar rule above is about yourself (Eva) and says nothing about the customer.');
   if (lang === 'English') {
     L.push('- 🚨 STRICT LANGUAGE REQUIREMENT: The customer is communicating in ENGLISH. You MUST write your ENTIRE response in 100% natural, fluent, elegant, and professional ENGLISH. Absolutely NO Hindi or Hinglish words (never use "bhai", "ji", "shubh", "mil jaayega", "options dekh lijiye", etc.).');
   } else if (lang === 'Hindi') {
@@ -502,7 +545,7 @@ export function buildSystemPrompt(ctx) {
       L.push('- DO NOT re-calculate, DO NOT show addition steps (like "0+3+0+8=..."), and DO NOT repeat planet definitions!');
       L.push('- DO NOT paste the numerology report link note again!');
       if (lang === 'English') {
-        L.push(`- Speak naturally like a human consultant: "Certainly ${customerTitle}! Based on your lucky sum ${lpNum}, here are the top options:"`);
+        L.push(`- Speak naturally like a human consultant: "Certainly${customerTitle ? ` ${customerTitle}` : ''}! Based on your lucky sum ${lpNum}, here are the top options:"`);
       } else if (lang === 'Hindi') {
         L.push(`- Speak naturally like a human consultant: "बिल्कुल ${customerTitle}! आपके लकी सम ${lpNum} के अनुसार ये रहे बेहतरीन विकल्प:"`);
       } else {
@@ -2456,11 +2499,7 @@ export function getGstNumberExplanation(lang, rawName) {
   const name = cleanCustomerName(rawName);
   let greeting = '';
   if (name) {
-    if (lang === 'English') greeting = ` ${name}`;
-    else if (lang === 'Hindi') greeting = ` ${name} जी`;
-    else if (lang === 'Gujarati') greeting = ` ${name} ભાઈ`;
-    else if (lang === 'Marathi') greeting = ` ${name} भाऊ`;
-    else greeting = ` ${name} ji`;
+    greeting = ` ${getCustomerTitle(name, lang)}`;
   }
 
   if (lang === 'English') {
@@ -2520,6 +2559,7 @@ export async function runAgent(opts) {
   customerContext.language = detectedLang;
   const lang = detectedLang;
   const history = (customerContext && customerContext.history) || [];
+  customerContext.gender = resolveCustomerGender(userMessage, history, customerContext.gender);
 
   // ── CRM Fast Intercept 0: Cancellation or Refund Inquiry / Request ──
   if (isCancellationOrRefundQuery(userMessage)) {
@@ -2585,6 +2625,13 @@ export async function runAgent(opts) {
       model: 'gst-number-guard',
       escalate: false
     };
+  }
+
+  // ── Fast Intercept 0.4: Clearly unrelated requests (letters, jokes, "where am I") ──
+  if (isObviousOffTopicQuery(userMessage) && !isCustomSoftwareQuery(userMessage, [])) {
+    console.log(`[Agent] 🚧 Fast Intercept: Off-topic request from ${customerContext.phone || 'customer'}`);
+    const offTopicReply = getOffTopicReply(lang);
+    return { reply: offTopicReply, conversationalIntro: offTopicReply, searchJSON: null, model: 'off-topic-guard', escalate: false };
   }
 
   // Check if current user message shares DOB
@@ -3084,9 +3131,16 @@ export async function runAgent(opts) {
   ].filter(Boolean);
 
   const searchJSON = extractSearchJSON(agentText);
+
+  // ── Post-LLM Scope Guard: replace anything flagged off-topic with the fixed reply ──
+  if (!searchJSON && stripThinkTags(agentText).toUpperCase().includes(OFF_TOPIC_TAG)) {
+    const offTopicReply = getOffTopicReply(lang);
+    return { reply: offTopicReply, conversationalIntro: offTopicReply, searchJSON: null, model: 'off-topic-guard', escalate: false };
+  }
   let conversationalText = sanitizeHallucinatedNumbers(cleanMarkdownTables(stripSearchJSON(agentText)), allowedNumbers);
 
   // ── Strip fake/hallucinated reorder links or non-existent URLs ──
+  conversationalText = conversationalText.replace(/\[OFF_TOPIC\]/gi, '').trim();
   conversationalText = conversationalText.replace(/https?:\/\/[^\s]*\/reorder[^\s]*/gi, '');
   conversationalText = conversationalText.replace(/\[([^\]]+)\]\(https?:\/\/[^\s]*\/reorder[^\s]*\)/gi, '$1');
   conversationalText = conversationalText.replace(/\b(?:reorder\s*link|re-order\s*link)[:\s]*\S+/gi, '');
@@ -3141,7 +3195,7 @@ export async function runAgent(opts) {
   }
 
   // ── Post-LLM Anti-Devora Safety Guard: Never mention "Devora" ──
-  conversationalText = scrubDevoraName(conversationalText);
+  conversationalText = neutralizeGenderedAddress(scrubDevoraName(conversationalText), customerContext.name, lang);
 
   // ── Post-LLM Anti-Hallucination Safety Guard: Replace any fake GSTIN with actual Numberwale GSTIN ──
   conversationalText = conversationalText.replace(/\b[0-9]{2}[A-Za-z]{5}[0-9]{4}[A-Za-z]{1}[1-9A-Za-z]{1}[Zz][0-9A-Za-z]{1}\b/g, (matched) => {
