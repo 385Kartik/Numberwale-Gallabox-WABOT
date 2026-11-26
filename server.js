@@ -7,6 +7,7 @@ import webhookHandler from './api/webhook.js';
 import analyticsHandler from './api/analytics.js';
 import botControlHandler from './api/admin/bot-control.js';
 import { ensureSlotsBuilt } from './api/utils/aiParser.js';
+import { sanitizeInput } from './api/utils/sanitizeInput.js';
 const app = express();
 const PORT = process.env.PORT || 3001;
 
@@ -14,6 +15,7 @@ const PORT = process.env.PORT || 3001;
 app.use(cors());
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
+app.use(sanitizeInput);
 
 // Root health check endpoint
 app.get('/', (req, res) => {
