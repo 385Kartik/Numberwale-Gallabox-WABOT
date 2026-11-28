@@ -156,13 +156,16 @@ export async function fetchNumbers(jsonQuery, page = 1) {
 
     if (Object.keys(advancedFields).length > 0) searchParams.advanced = advancedFields;
 
+    // A budget is what the customer pays (GST included); the catalogue stores the price before GST
+    const minP = jsonQuery.minPrice ? Math.ceil(Number(jsonQuery.minPrice) / 1.18) : null;
+    const maxP = jsonQuery.maxPrice ? Math.floor(Number(jsonQuery.maxPrice) / 1.18) : null;
     let priceRangeStr = null;
-    if (jsonQuery.minPrice && jsonQuery.maxPrice) {
-      priceRangeStr = `${jsonQuery.minPrice}-${jsonQuery.maxPrice}`;
-    } else if (jsonQuery.minPrice) {
-      priceRangeStr = `${jsonQuery.minPrice}-1000000`;
-    } else if (jsonQuery.maxPrice) {
-      priceRangeStr = `0-${jsonQuery.maxPrice}`;
+    if (minP && maxP) {
+      priceRangeStr = `${minP}-${maxP}`;
+    } else if (minP) {
+      priceRangeStr = `${minP}-10000000`;
+    } else if (maxP) {
+      priceRangeStr = `0-${maxP}`;
     }
 
     const finalQuery = { search: searchParams, page, limit: PAGE_SIZE };
@@ -175,8 +178,8 @@ export async function fetchNumbers(jsonQuery, page = 1) {
       }
     }
     if (priceRangeStr) finalQuery.priceRange = priceRangeStr;
-    // Auto sort by price ascending when budget is provided (so cheapest options surface first)
-    const sortPrice = jsonQuery.sortPrice || (jsonQuery.maxPrice ? 'lowToHigh' : null);
+    // With a budget, the numbers closest to it come first
+    const sortPrice = jsonQuery.sortPrice || (jsonQuery.maxPrice ? 'highToLow' : null);
     if (sortPrice) finalQuery.sortPrice = sortPrice;
     if (jsonQuery.sortBy) finalQuery.sortBy = jsonQuery.sortBy;
     if (jsonQuery.isDirectFromOperator !== undefined) {

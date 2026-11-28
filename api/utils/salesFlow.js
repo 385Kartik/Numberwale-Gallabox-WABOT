@@ -9,10 +9,12 @@ export const SALES_PROMPT_LINES = [
   '- When they ask to see numbers, show numbers first and ask about budget or digits afterwards. Ask a question first only when they have not asked to see anything.',
   '- When they hesitate: acknowledge it, give one true reason (official GST invoice, money back if porting fails, working since 2010), suggest the nearest thing that fits, and ask before listing numbers.',
   '- End with a gentle next step when it helps.',
+  '- The system adds your recommended pick under every number list, so do not name a number from a list you have not seen.',
   '- NEVER create false urgency or scarcity ("only today", "last piece", "someone else is buying"), never criticise other sellers, and never invent a discount.',
 ];
 
 const TEN_DIGITS = /(?:\+?91[\s-]*)?\d(?:[\s-]?\d){9}/g;
+import { FEATURED } from './recommend.js';
 const pick = (table, lang) => table[lang] || table.Hinglish;
 const rupees = n => `₹${Number(n).toLocaleString('en-IN')}`;
 export const withGst = subtotal => Number(subtotal) + Math.round(Number(subtotal) * 0.18);
@@ -51,10 +53,13 @@ export function getComplaintReply(lang, officeStatus) {
 }
 
 // ── Sales moments ────────────────────────────────────────────────────
-const PRICE_PUSH = /\b(?:mehe?n?ga|mahanga|mehnga|costly|expensive|overpriced|(?:price|rate)\s+(?:\S+\s+)?(?:zyada|jyada|high|kam)|(?:zyada|jyada)\s+(?:price|rate|hai)|kam\s+(?:karo|kar\s?do|kardo|kijiye|karenge|karoge|kar\s+sakte|ho\s+sakta|hoga)|kuch\s+kam|thoda\s+kam|discount\w*|(?:last|best|final)\s+(?:price|rate)|kuch\s+possible|m(?:e|ein)\s+(?:de\s*do|dedo|doge|milega)|negotiat\w*|offers?|coupon|budget\s+(?:nahi|nhi)|itna\s+(?:budget|nahi|nhi))\b|महंगा|महँगा|डिस्काउंट|कम\s+(?:करो|कीजिए|करें|होगा)|મોંઘ|ડિસ્કાઉન્ટ|ઓછા?\s+કર|महाग|कमी\s+कर/i;
+const PRICE_PUSH = /\b(?:mehe?n?ga|mahanga|mehnga|costly|expensive|overpriced|(?:price|rate)\s+(?:\S+\s+)?(?:zyada|jyada|high|kam)|(?:zyada|jyada)\s+(?:price|rate|hai)|kam\s+(?:karo|kar\s?do|kardo|kijiye|karenge|karoge|kar\s+sakte|ho\s+sakta|hoga)|kuch\s+kam|thoda\s+kam|sast[aei]\s+(?:kar\w*|kijiye)|discount\w*|(?:last|best|final)\s+(?:price|rate)|kuch\s+possible|m(?:e|ein)\s+(?:de\s*do|dedo|doge|milega)|negotiat\w*|offers?|coupon|budget\s+(?:nahi|nhi)|itna\s+(?:budget|nahi|nhi))\b|महंगा|महँगा|डिस्काउंट|कम\s+(?:करो|कीजिए|करें|होगा)|મોંઘ|ડિસ્કાઉન્ટ|ઓછા?\s+કર|महाग|कमी\s+कर/i;
 const NOT_A_PRICE_TALK = /\b(?:dikha\w*|dikao|show|similar|alternativ\w*|options?|numbers|ending|starting|upc|port\w*|mnp|activat\w*|deliver\w*|cod|cash\s+on|emi|refund|cancel\w*|invoice|software|chatbot|bot|website|crm|automation)\b|दिखा|બતાવ|दाखव/i;
 const ELSEWHERE = /\b(?:(?:dusri|doosri|dusre|kisi\s+aur|another|other)\s+(?:website|site|app|jagah|dealer|shop|company)|kahi\s+aur|kahin\s+aur|elsewhere)\b|दूसरी\s+(?:वेबसाइट|साइट|जगह)|બીજી\s+(?:વેબસાઇટ|જગ્યા)/i;
 const THINKING = /\b(?:soch\s*(?:ke|kar)?\s*(?:bata\w*|dekh\w*)|sochta|sochti|sochenge|sochunga|sochungi|let\s+me\s+think|i(?:'ll|\s+will)\s+think|think\s+about\s+it|baad\s+(?:me|mein)\s+(?:bata\w*|dekh\w*|karta|karti|karunga|karungi)|will\s+(?:let\s+you\s+know|get\s+back))\b|सोच\s*(?:कर|के)\s*बता|बाद\s+में\s+बता|विचार\s+करून|વિચારીને/i;
+
+// "Cheaper ones", "sabse saste": the cheapest of what they are looking at ("sasta nahi" and "sasta karo" are not)
+export const ASKS_CHEAPEST = /\b(?:sast[aei]|cheap\w*|lowest|sabse\s+kam|kam\s+(?:price|daam|rate)\s+(?:wale|me|mein)|budget\s+friendly|affordable|isse\s+kam|aur\s+kam)\b(?![^.?!]{0,12}\b(?:nahi|nhi|not|mat|kar\w*|kijiye|chal\w*)\b)|सस्ते|सस्ता|સસ્તા|स्वस्त/i;
 
 // The question that ends a price reply; a "haan" or an amount after it runs the search
 const OFFER_MARK = /dikha doon\?|shall i show you|दिखा दूँ\?|બતાવું\?|दाखवू का\?/i;
@@ -72,7 +77,7 @@ export function extractAmount(message) {
   return n >= 500 && n <= 5000000 ? n : null;
 }
 
-/** @returns {{type: 'price'|'elsewhere'|'thinking'|'show_cheaper', kind?: string, amount?: number|null}|null} */
+/** @returns {{type: 'price'|'elsewhere'|'thinking'|'cheaper'|'show_cheaper', kind?: string, amount?: number|null}|null} */
 export function detectSalesMove(message, history = []) {
   const text = String(message || '').trim();
   const bare = text.replace(TEN_DIGITS, ' ');
@@ -91,6 +96,7 @@ export function detectSalesMove(message, history = []) {
   }
   if (ELSEWHERE.test(bare)) return { type: 'elsewhere' };
   if (THINKING.test(bare)) return { type: 'thinking' };
+  if (ASKS_CHEAPEST.test(bare) && !extractAmount(bare)) return { type: 'cheaper' };
 
   const answeredStuck = STUCK_MARK.test(lastBot) && /\b(?:price|rate|budget|paisa|paise)\b|कीमत|કિંમત|किंमत/i.test(bare);
   if (answeredStuck || (PRICE_PUSH.test(bare) && !NOT_A_PRICE_TALK.test(bare))) {
@@ -109,9 +115,9 @@ export function findRecentNumber(message, history = []) {
   const now = read(message);
   if (now.length) return now[0];
   for (const entry of [...history].slice(-6).reverse()) {
-    const found = new Set(read(entry.text));
-    if (found.size === 1) return [...found][0];
-    if (found.size > 1) return null;
+    const found = read(entry.text);
+    if (found.length && (entry.role === 'bot' || new Set(found).size === 1)) return found[0];
+    if (found.length) return null;
   }
   return null;
 }
@@ -133,71 +139,94 @@ const PRICE_TEXT = {
   English: {
     open: { costly: 'I understand 🙂', ask: 'Sure.', counter: '' },
     cannot: a => `This one won't be possible at ${a}.`,
-    fits: a => `Good news, this fits your ${a} budget.`,
+    fits: (a, after, c) => c ? `That works 🙂 With code *${c.code}* it comes to ${after}, within your ${a}.` : `This fits your ${a} budget 🙂`,
     total: (n, t) => `*${n}* comes to ${t} in total, with an official GST invoice, and a full refund if porting fails.`,
-    coupon: c => `With code *${c.code}* you also get ${offText(c)} off (on the price before GST).`,
+    coupon: (c, after) => `With code *${c.code}* it comes to ${after}.`,
     lowest: 'That is the lowest online price.',
     offerAt: a => `Shall I show you similar numbers within ${a}?`,
     offer: 'Tell me your budget, or shall I show you similar numbers that cost less?',
     offerKnown: 'Shall I show you numbers within your budget?',
     general: list => `${list}Which budget do you have in mind? Tell me, and shall I show you good numbers within it?`,
     slabs: s => `Coupons at checkout (on the price before GST): ${s}. `,
+    listAt: a => `Similar ones within ${a}:`,
+    listCheaper: 'A few similar ones for a little less:',
+    buyLink: n => `To book this one: https://numberwale.com/cart-add/${n}`,
   },
   Hindi: {
     open: { costly: 'समझ सकती हूँ 🙂', ask: 'जी।', counter: '' },
     cannot: a => `${a} में ये नंबर नहीं हो पाएगा।`,
-    fits: a => `ये आपके ${a} के बजट में आ रहा है।`,
+    fits: (a, after, c) => c ? `हो जाएगा 🙂 कोड *${c.code}* लगाने पर ये ${after} में पड़ेगा, आपके ${a} के अंदर।` : `ये आपके ${a} के बजट में आ रहा है 🙂`,
     total: (n, t) => `*${n}* का कुल ${t} है, पक्के GST बिल के साथ, और पोर्ट न हो पाए तो पूरे पैसे वापस।`,
-    coupon: c => `कोड *${c.code}* लगाने पर ${offText(c)} की छूट भी मिलेगी (GST से पहले की कीमत पर)।`,
+    coupon: (c, after) => `कोड *${c.code}* लगाने पर ये ${after} में पड़ेगा।`,
     lowest: 'ऑनलाइन सबसे कम यही है।',
     offerAt: a => `${a} के अंदर ऐसे ही नंबर दिखा दूँ?`,
     offer: 'अपना बजट बताइए, या इससे सस्ते ऐसे ही नंबर दिखा दूँ?',
     offerKnown: 'आपके बजट के अंदर वाले नंबर दिखा दूँ?',
     general: list => `${list}आपका बजट कितना है? बताइए, उसमें अच्छे नंबर दिखा दूँ?`,
     slabs: s => `चेकआउट पर कूपन (GST से पहले की कीमत पर): ${s}। `,
+    listAt: a => `${a} के अंदर ऐसे ही ये रहे:`,
+    listCheaper: 'थोड़ा कम में ऐसे ही ये भी देख लीजिए:',
+    buyLink: n => `यही लेना हो तो: https://numberwale.com/cart-add/${n}`,
   },
   Gujarati: {
     open: { costly: 'સમજી શકું છું 🙂', ask: 'જી.', counter: '' },
     cannot: a => `${a} માં આ નંબર નહીં થઈ શકે.`,
-    fits: a => `આ તમારા ${a} ના બજેટમાં આવે છે.`,
+    fits: (a, after, c) => c ? `થઈ જશે 🙂 કોડ *${c.code}* સાથે આ ${after} માં પડશે, તમારા ${a} ની અંદર.` : `આ તમારા ${a} ના બજેટમાં આવે છે 🙂`,
     total: (n, t) => `*${n}* નું કુલ ${t} છે, GST બિલ સાથે, અને પોર્ટ ન થાય તો પૂરા પૈસા પાછા.`,
-    coupon: c => `કોડ *${c.code}* લગાવશો તો ${offText(c)} ની છૂટ પણ મળશે (GST પહેલાંની કિંમત પર).`,
+    coupon: (c, after) => `કોડ *${c.code}* લગાવશો તો આ ${after} માં પડશે.`,
     lowest: 'ઓનલાઈન સૌથી ઓછું આ જ છે.',
     offerAt: a => `${a} ની અંદર આવા જ નંબર બતાવું?`,
     offer: 'તમારું બજેટ કહો, કે આનાથી સસ્તા આવા નંબર બતાવું?',
     offerKnown: 'તમારા બજેટની અંદરના નંબર બતાવું?',
     general: list => `${list}તમારું બજેટ કેટલું છે? કહો, તેમાં સારા નંબર બતાવું?`,
     slabs: s => `ચેકઆઉટ પર કૂપન (GST પહેલાંની કિંમત પર): ${s}. `,
+    listAt: a => `${a} ની અંદર આવા જ આ રહ્યા:`,
+    listCheaper: 'થોડા ઓછામાં આવા પણ જુઓ:',
+    buyLink: n => `આ જ લેવો હોય તો: https://numberwale.com/cart-add/${n}`,
   },
   Marathi: {
     open: { costly: 'समजू शकते 🙂', ask: 'हो.', counter: '' },
     cannot: a => `${a} मध्ये हा नंबर होणार नाही.`,
-    fits: a => `हा तुमच्या ${a} च्या बजेटमध्ये बसतो.`,
+    fits: (a, after, c) => c ? `होईल 🙂 कोड *${c.code}* वापरल्यास हा ${after} मध्ये पडेल, तुमच्या ${a} च्या आत.` : `हा तुमच्या ${a} च्या बजेटमध्ये बसतो 🙂`,
     total: (n, t) => `*${n}* ची एकूण किंमत ${t} आहे, GST बिलसह, आणि पोर्ट झाला नाही तर पूर्ण पैसे परत.`,
-    coupon: c => `कोड *${c.code}* वापरल्यास ${offText(c)} सूट पण मिळेल (GST आधीच्या किंमतीवर).`,
+    coupon: (c, after) => `कोड *${c.code}* वापरल्यास हा ${after} मध्ये पडेल.`,
     lowest: 'ऑनलाइन सर्वात कमी हीच आहे.',
     offerAt: a => `${a} च्या आत असेच नंबर दाखवू का?`,
     offer: 'तुमचं बजेट सांगा, की यापेक्षा स्वस्त असेच नंबर दाखवू का?',
     offerKnown: 'तुमच्या बजेटमधले नंबर दाखवू का?',
     general: list => `${list}तुमचं बजेट किती आहे? सांगा, त्यात चांगले नंबर दाखवू का?`,
     slabs: s => `चेकआउटला कूपन (GST आधीच्या किंमतीवर): ${s}. `,
+    listAt: a => `${a} च्या आत असेच हे घ्या:`,
+    listCheaper: 'थोड्या कमी किंमतीत असेच हे पण बघा:',
+    buyLink: n => `हाच घ्यायचा असेल तर: https://numberwale.com/cart-add/${n}`,
   },
   Hinglish: {
     open: { costly: 'Samajh sakti hoon 🙂', ask: 'Ji.', counter: '' },
     cannot: a => `${a} me ye number nahi ho payega.`,
-    fits: a => `Ye aapke ${a} ke budget me aa raha hai.`,
+    fits: (a, after, c) => c ? `Ho jayega 🙂 Code *${c.code}* lagane par ye ${after} me padega, aapke ${a} ke andar.` : `Ye aapke ${a} ke budget me aa raha hai 🙂`,
     total: (n, t) => `*${n}* ka total ${t} hai, pakke GST bill ke saath, aur port na ho paya to poore paise wapas.`,
-    coupon: c => `Code *${c.code}* lagane par ${offText(c)} ki chhoot bhi milegi (GST se pehle wale price par).`,
+    coupon: (c, after) => `Code *${c.code}* lagane par ye ${after} me pad jayega.`,
     lowest: 'Online sabse kam yahi hai.',
     offerAt: a => `${a} ke andar isi jaise numbers dikha doon?`,
     offer: 'Apna budget bataiye, ya isse saste isi jaise numbers dikha doon?',
     offerKnown: 'Aapke budget ke andar wale numbers dikha doon?',
     general: list => `${list}Aapka budget kitna hai? Bataiye, usme achhe numbers dikha doon?`,
     slabs: s => `Checkout par coupon lagte hain (GST se pehle wale price par): ${s}. `,
+    listAt: a => `${a} ke andar isi jaise ye rahe, dekh lijiye:`,
+    listCheaper: 'Thoda kam me isi jaise ye bhi dekh lijiye:',
+    buyLink: n => `Isi ko lena ho to: https://numberwale.com/cart-add/${n}`,
   },
 };
 
-export function getPriceReply({ lang, target, coupons = [], move, history = [] }) {
+// What the customer pays after the coupon (coupons apply to the price before GST)
+export function priceAfterCoupon(subtotal, coupon) {
+  if (!coupon) return withGst(subtotal);
+  let off = coupon.discountType === 'percentage' ? subtotal * Number(coupon.discountValue) / 100 : Number(coupon.discountValue);
+  if (coupon.maxDiscount) off = Math.min(off, Number(coupon.maxDiscount));
+  return withGst(Math.max(0, Math.round(subtotal - off)));
+}
+
+export function getPriceReply({ lang, target, coupons = [], move, history = [], listFound = false }) {
   const t = pick(PRICE_TEXT, lang);
   if (!target) {
     const slabs = coupons
@@ -210,18 +239,22 @@ export function getPriceReply({ lang, target, coupons = [], move, history = [] }
   }
   const total = withGst(target.subtotal);
   const coupon = eligibleCoupon(coupons, Number(target.subtotal));
-  const short = move.amount && move.amount < total;
+  const best = priceAfterCoupon(Number(target.subtotal), coupon);
+  const name = target.formattedNumber || target.number;
+  // Their offer covers the price after the coupon: close the sale
+  if (move.amount && move.amount >= best) return `${t.fits(rupees(move.amount), rupees(best), coupon)}\n\nhttps://numberwale.com/cart-add/${target.number}`;
   // Already told them the total and the guarantee in this chat: do not recite it again
   const told = history.some(h => h.role === 'bot' && h.text?.includes(rupees(total)) && /GST\s*(?:bill|invoice|बिल|બિલ)/i.test(h.text));
   const first = [
     t.open[move.kind],
-    move.amount ? (short ? t.cannot(rupees(move.amount)) : t.fits(rupees(move.amount))) : '',
-    told ? `*${target.formattedNumber || target.number}* (${rupees(total)}):` : t.total(target.formattedNumber || target.number, rupees(total)),
-    coupon ? t.coupon(coupon) : '',
-    move.kind === 'ask' || (told && !coupon) || (told && move.kind === 'costly') ? t.lowest : '',
+    move.amount ? t.cannot(rupees(move.amount)) : '',
+    told ? `*${name}* (${rupees(total)}).` : t.total(name, rupees(total)),
+    coupon ? t.coupon(coupon, rupees(best)) : '',
+    move.kind === 'ask' || told ? t.lowest : '',
   ].filter(Boolean).join(' ');
-  if (move.amount && !short) return `${first}\n\nhttps://numberwale.com/cart-add/${target.number}`;
-  return `${first}\n\n${short ? t.offerAt(rupees(move.amount)) : t.offer}`;
+  if (listFound) return `${first}\n\n${move.amount ? t.listAt(rupees(move.amount)) : t.listCheaper}`;
+  if (move.kind === 'ask') return `${first}\n\n${t.buyLink(target.number)}`;
+  return `${first}\n\n${move.amount ? t.offerAt(rupees(move.amount)) : t.offer}`;
 }
 
 export function getElsewhereReply(lang) {
@@ -249,8 +282,8 @@ export function getThinkingReply(lang, history = []) {
 
 // ── Searching: cheaper options and nearest matches ───────────────────
 export async function findCheaperOptions({ target, categorySlug, amount, fetchNumbers, validate }) {
-  // A budget the customer states includes GST; the catalogue filters on the price before GST
-  const maxPrice = amount ? Math.floor(amount / 1.18) : target ? Number(target.subtotal) - 1 : null;
+  // Budgets are what the customer pays, GST included
+  const maxPrice = amount || (target ? withGst(target.subtotal) - 1 : null);
   if (!maxPrice || maxPrice < 1) return null;
   const tries = [categorySlug ? { category: categorySlug, maxPrice } : null, { maxPrice }].filter(Boolean);
   for (const base of tries) {
@@ -271,6 +304,16 @@ export function getCheaperNote(lang, found, amount) {
     Gujarati: `${same ? 'આવા જ નંબર' : 'આ રેન્જમાં એવી પેટર્ન નથી, પણ આ સારા છે'} ${limit ? `${limit} ની અંદર (GST સાથે)` : 'ઓછી કિંમતે'}:`,
     Marathi: `${same ? 'असेच नंबर' : 'या रेंजमध्ये तसा पॅटर्न नाही, पण हे चांगले आहेत'} ${limit ? `${limit} च्या आत (GST सह)` : 'कमी किंमतीत'}:`,
     Hinglish: `${same ? 'Isi jaise numbers' : 'Is range me waisa pattern nahi hai, par ye achhe hain'} ${limit ? `${limit} ke andar (GST milake)` : 'kam price me'}:`,
+  }, lang);
+}
+
+export function getCheapestIntro(lang, name, from) {
+  return pick({
+    English: name ? `The most affordable ${name} start at ${from} 🙂 If your budget is lower, tell me and I'll find the best within it.` : `Here are the most affordable numbers, from ${from} 🙂 Tell me your budget and I'll find the best within it.`,
+    Hindi: name ? `${name} में सबसे कम कीमत वाले ये रहे 🙂 ये ${from} से शुरू होते हैं। बजट इससे कम हो तो बताइए, उसमें सबसे अच्छे दिखा दूँगी।` : `सबसे कम कीमत वाले नंबर ये रहे 🙂 ${from} से शुरू। बजट बताइए तो उसमें सबसे अच्छे ढूँढ दूँगी।`,
+    Gujarati: name ? `${name} માં સૌથી ઓછી કિંમતના આ રહ્યા 🙂 ${from} થી શરૂ થાય છે. બજેટ ઓછું હોય તો કહો.` : `સૌથી ઓછી કિંમતના નંબર આ રહ્યા 🙂 ${from} થી શરૂ. બજેટ કહો તો તેમાં સારા શોધી આપું.`,
+    Marathi: name ? `${name} मध्ये सर्वात कमी किंमतीचे हे घ्या 🙂 हे ${from} पासून सुरू होतात. बजेट कमी असेल तर सांगा.` : `सर्वात कमी किंमतीचे नंबर हे घ्या 🙂 ${from} पासून. बजेट सांगा, त्यात चांगले शोधून देते.`,
+    Hinglish: name ? `${name} me sabse kam price wale ye rahe 🙂 Ye ${from} se shuru hote hain. Isse kam budget ho to bataiye, us range ke best numbers dikha doongi.` : `Sabse kam price wale numbers ye rahe 🙂 ${from} se shuru. Budget bataiye to usme best dhoondh doongi.`,
   }, lang);
 }
 
@@ -313,17 +356,24 @@ export async function findNearestOptions({ filters, lang, fetchNumbers, validate
   const exact = wanted ? await run({ ...keep, ...avoid, sortPrice: 'lowToHigh' }) : null;
   const from = exact ? rupees(Math.min(...exact.result.products.map(p => withGst(p.pricing?.nwFinalPrice || 0)))) : null;
 
-  // 2. Over budget: show what fits (total with GST), and tell them where the wanted pattern starts
+  // 2. Over budget: say where the wanted pattern starts, then the best that fits the budget
   if (budget) {
-    const fit = Math.floor(budget / 1.18);
-    const shorter = keep.endsWith && String(keep.endsWith).length >= 4 ? { endsWith: String(keep.endsWith).slice(1) } : null;
-    const near = (shorter && await run({ ...shorter, ...avoid, maxPrice: fit })) || await run({ ...avoid, maxPrice: fit, sortPrice: 'highToLow' });
+    const b = rupees(budget);
+    const candidates = [];
+    if (keep.endsWith && String(keep.endsWith).length >= 4) candidates.push({ endsWith: String(keep.endsWith).slice(1) });
+    for (const category of FEATURED) if (category !== keep.category) candidates.push({ category });
+    candidates.push({});
+    let near = null;
+    for (const c of candidates) {
+      near = await run({ ...c, ...avoid, maxPrice: budget, sortPrice: 'highToLow' });
+      if (near) break;
+    }
     if (near) {
       const kind = describePattern(near.filters, lang);
       return { ...near, note: say({
-        English: `${wanted ? `No ${wanted} number fits that budget${from ? ` (they start at ${from} with GST)` : ''}. ` : ''}${kind ? `Closest within your budget, ${kind}` : 'These are good ones within your budget'}:`,
-        Hindi: `${wanted ? `इस बजट में ${wanted} नंबर नहीं है${from ? ` (ये GST मिलाकर ${from} से शुरू होते हैं)` : ''}। ` : ''}${kind ? `आपके बजट में सबसे नज़दीकी, ${kind}` : 'आपके बजट में ये अच्छे नंबर हैं'}:`,
-        Hinglish: `${wanted ? `Is budget me ${wanted} number nahi hai${from ? ` (ye GST milake ${from} se shuru hote hain)` : ''}. ` : ''}${kind ? `Aapke budget me sabse nazdeeki, ${kind}` : 'Aapke budget me ye achhe numbers hain'}:`,
+        English: `${wanted ? `${wanted} ${from ? `start at ${from} with GST, so they won't fit ${b}` : `aren't available within ${b}`}. ` : ''}${kind ? `Within ${b}, ${kind} are the best fit:` : `The most premium numbers within ${b}:`}`,
+        Hindi: `${wanted ? `${wanted} ${from ? `GST मिलाकर ${from} से शुरू होते हैं, इसलिए ${b} में नहीं मिलेंगे` : `${b} में नहीं हैं`}। ` : ''}${kind ? `${b} में ${kind} अच्छे मिलेंगे:` : `${b} के अंदर के सबसे प्रीमियम नंबर ये रहे:`}`,
+        Hinglish: `${wanted ? `${wanted} ${from ? `GST milake ${from} se shuru hote hain, isliye ${b} me nahi milenge` : `${b} me nahi hain`}. ` : ''}${kind ? `${b} me ${kind} achhe milenge:` : `${b} ke andar ke sabse premium numbers ye rahe:`}`,
       }) };
     }
     if (exact) return { ...exact, note: say({

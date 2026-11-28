@@ -134,7 +134,7 @@ const constraints = {
   startsWith: '9',
   endsWith: '5',
   notContain: '18,81',
-  maxPrice: 50000
+  maxPrice: 55000 // budget incl. GST: 45,000 + GST = 53,100 fits, 65,000 + GST does not
 };
 
 const validResults = validateProductsAgainstConstraints(mockProducts, constraints);

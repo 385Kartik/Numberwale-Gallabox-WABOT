@@ -30,7 +30,9 @@ check('price pushes, doubts and comparisons are recognised', () => {
     assert.strictEqual(type(m), 'price', m);
   for (const m of ['theek hai soch ke batata hu', 'let me think about it', 'baad me batata hu']) assert.strictEqual(type(m), 'thinking', m);
   for (const m of ['dusri website pe sasta mil raha hai', 'kahi aur kam me mil raha hai']) assert.strictEqual(type(m), 'elsewhere', m);
-  for (const m of ['sasta number dikhao', 'budget 15000 hai', '15000 se kam me numbers dikhao', 'delivery possible hai?', 'emi possible hai', 'mirror numbers', 'hi', 'haan'])
+  for (const m of ['sasta number dikhao', 'kuch saste me batana', 'sabse kam price wale batao']) assert.strictEqual(type(m), 'cheaper', m);
+  assert.strictEqual(type('thoda sasta karo'), 'price');
+  for (const m of ['budget 15000 hai', '15000 se kam me numbers dikhao', 'mazak mat kar itna bhi sasta nahi 10k tak ke bata', 'delivery possible hai?', 'emi possible hai', 'mirror numbers', 'hi', 'haan'])
     assert.strictEqual(type(m), null, m);
 });
 
@@ -97,30 +99,30 @@ async function say(message) {
 
 await say('9797973420');
 let res = await say('bahut mehenga hai');
-check('costly: acknowledges, gives total, real coupon, and asks about budget without a list', () => {
+check('costly: total, price after coupon, and cheaper similar numbers with a pick', () => {
   assert.strictEqual(res.model, 'sales-guard');
-  for (const part of ['Samajh sakti hoon', '₹26,078', 'SPECIAL300', 'budget']) assert.ok(res.reply.includes(part), part + ' | ' + res.reply);
-  assert.ok(!res.reply.includes('Lucky Sum') && res.searchJSON === null);
+  for (const part of ['Samajh sakti hoon', '₹26,078', 'SPECIAL300', '₹25,724', 'Thoda kam me', '91002 42424', '⭐ Meri pick: *90005 75757*'])
+    assert.ok(res.reply.includes(part), part + ' | ' + res.reply);
+  assert.ok(!res.reply.split('dekh lijiye:')[1].includes('97979 73420'), 'the number itself is not in the cheaper list');
+  assert.strictEqual(res.searchJSON.category, 'ab-ab-ab-numbers');
 });
 
 res = await say('last price bolo');
-check('last price: Hinglish, lowest online price, no English', () => {
-  assert.ok(res.reply.includes('Online sabse kam yahi hai') && res.reply.includes('SPECIAL300'), res.reply);
+check('last price: Hinglish, price after coupon, lowest online, and the link', () => {
+  for (const part of ['Online sabse kam yahi hai', '₹25,724', 'cart-add/9797973420']) assert.ok(res.reply.includes(part), part + ' | ' + res.reply);
   assert.ok(!res.reply.includes('pakke GST bill'), 'does not recite the same lines again: ' + res.reply);
 });
 
 res = await say('10000 me de do');
-check('counter offer: honest no, then asks before showing', () => {
-  assert.ok(res.reply.includes('₹10,000 me ye number nahi ho payega') && res.reply.includes('dikha doon?'), res.reply);
-  assert.ok(!res.reply.includes('pakke GST bill'), res.reply);
-  assert.strictEqual(res.searchJSON, null);
+check('lower offer: honest no, with similar numbers inside that amount', () => {
+  assert.ok(res.reply.includes('₹10,000 me ye number nahi ho payega') && res.reply.includes('₹10,000 ke andar isi jaise'), res.reply);
+  assert.strictEqual(res.searchJSON.maxPrice, 10000);
+  assert.ok(res.reply.includes('91002 42424'), res.reply);
 });
 
-res = await say('haan dikhao');
-check('yes: shows similar numbers whose total fits the budget', () => {
-  assert.strictEqual(res.searchJSON.maxPrice, Math.floor(10000 / 1.18));
-  assert.strictEqual(res.searchJSON.category, 'ab-ab-ab-numbers');
-  assert.ok(res.reply.includes('91002 42424') && !res.reply.includes('97979 73420'), res.reply);
+res = await say('26000 me de do');
+check('offer above the price after coupon: closes with the link', () => {
+  assert.ok(res.reply.includes('Ho jayega') && res.reply.includes('₹25,724') && res.reply.includes('cart-add/9797973420'), res.reply);
 });
 
 res = await say('theek hai soch ke batata hu');
@@ -129,7 +131,7 @@ check('thinking: one gentle question, no pressure', () => {
   assert.strictEqual((res.reply.match(/\?/g) || []).length, 1);
 });
 res = await say('price');
-check('answering "price" gets a price reply, not the same question again', () => assert.ok(res.model === 'sales-guard' && /budget/i.test(res.reply) && !res.reply.includes('atak'), res.reply));
+check('answering "price" gets a price reply, not the same question again', () => assert.ok(res.model === 'sales-guard' && !res.reply.includes('atak'), res.reply));
 
 res = await say('dusri website pe sasta mil raha hai');
 check('elsewhere: asks which number, mentions GST bill and refund, no list', () => {
@@ -142,19 +144,30 @@ check('complaint: apology and handover to the team', () => {
   assert.ok(res.reply.includes('sorry') && res.reply.includes('team'), res.reply);
 });
 
+ctx.history = []; ctx.activeFilters = { category: 'ab-ab-ab-numbers', maxPrice: 15000, sortPrice: 'highToLow' };
+res = await say('kuch saste me batana');
+check('cheaper: same pattern, cheapest first, says where it starts, no invented budget', () => {
+  assert.ok(res.reply.includes('sabse kam price') && res.reply.includes('₹4,720'), res.reply);
+  assert.deepStrictEqual(res.searchJSON, { category: 'ab-ab-ab-numbers', sortPrice: 'lowToHigh' });
+});
+
 ctx.history = []; ctx.activeFilters = undefined; aiCalls = 0;
 aiText = 'Dekhti hoon. SEARCH_JSON:{"endsWith":"9999","maxPrice":3000}';
 res = await say('3000 tak me 9999 ending chahiye');
 check('no match: says where 9999 starts and shows the closest in budget', () => {
-  assert.ok(res.reply.includes('9999 ending number nahi hai') && res.reply.includes('₹73,632'), res.reply);
+  assert.ok(res.reply.includes('se shuru hote hain') && res.reply.includes('₹73,632'), res.reply);
   assert.ok(res.reply.includes('91001 00999'), res.reply);
-  assert.strictEqual(res.searchJSON.maxPrice, Math.floor(3000 / 1.18));
-  for (const total of res.reply.split('sabse nazdeeki')[1].match(/\*₹[\d,]+\*/g)) assert.ok(Number(total.replace(/\D/g, '')) <= 3000, 'over budget: ' + total);
+  assert.strictEqual(res.searchJSON.maxPrice, 3000);
+  for (const total of res.reply.split('achhe milenge:')[1].match(/\*₹[\d,]+\*/g)) assert.ok(Number(total.replace(/\D/g, '')) <= 3000, 'over budget: ' + total);
 });
 
-ctx.activeFilters = { endsWith: '9999', maxPrice: 1000 };
-res = await say('itna budget nahi hai yaar, kuch karo');
-check('no number in the chat: uses the budget already given', () => assert.ok(res.reply.includes('Aapke budget ke andar wale numbers dikha doon?') && !res.reply.includes('Aapka budget kitna'), res.reply));
+ctx.history = []; ctx.activeFilters = undefined;
+aiText = 'Ye rahe. SEARCH_JSON:{"category":"ab-ab-ab-numbers","maxPrice":10000,"sortPrice":"lowToHigh"}';
+res = await say('ab ab ab 10k tak ke dikhao');
+check('budget: numbers closest to the budget come first', () => {
+  assert.ok(res.reply.indexOf('91002 42424') < res.reply.indexOf('90005 75757'), res.reply);
+  assert.ok(!('sortPrice' in res.searchJSON), JSON.stringify(res.searchJSON));
+});
 
 console.log(`\n${passed} checks passed`);
 process.exit(0);

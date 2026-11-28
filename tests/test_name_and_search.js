@@ -124,7 +124,7 @@ async function runTests() {
 
   // Scenario 2 (Screenshot 2): Follow-up "Not very costly" with active { category: "unique-numbers", scoreSum: 6 }
   const f2 = extractFallbackSearchJSON('Not very costly', { category: 'unique-numbers', scoreSum: 6 });
-  assert(f2?.category === 'unique-numbers' && f2?.scoreSum === 6 && f2?.sortPrice === 'lowToHigh' && f2?.maxPrice === 15000, `Merged "Not very costly" into active filters: ${JSON.stringify(f2)}`);
+  assert(f2?.category === 'unique-numbers' && f2?.scoreSum === 6 && f2?.sortPrice === 'lowToHigh' && !f2?.maxPrice, `Merged (no made-up budget) "Not very costly" into active filters: ${JSON.stringify(f2)}`);
 
   // Scenario 3 (Screenshot 3): Standalone pattern "020202"
   const f3 = extractFallbackSearchJSON('020202');

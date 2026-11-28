@@ -64,9 +64,9 @@ async function say(message) {
 }
 
 let res = await say('Koi Achhe vip numbers hai?');
-check('first ask: numbers come straight away', () => {
+check('first ask: suggests a pattern, says why, and shows it straight away', () => {
   assert.strictEqual(res.model, 'open-list-guard');
-  assert.ok(res.reply.includes('98765 00001') && res.reply.includes('98123 21890'), res.reply);
+  assert.ok(res.reply.startsWith('Mirror numbers achhe rahenge') && res.reply.includes('98123 21890'), res.reply);
   assert.ok(Object.keys(res.searchJSON).length > 0, '"more" needs a saved search');
   assert.strictEqual(aiCalls, 0);
 });
@@ -82,7 +82,7 @@ ctx.history = []; ctx.activeFilters = { maxPrice: 8000 };
 res = await say('Koi bhi apne hisaab se bata');
 check('an earlier budget is respected', () => assert.ok(res.reply.includes('98765 00001') && !res.reply.includes('98123 21890'), res.reply));
 
-ctx.history = []; ctx.activeFilters = res.searchJSON; ctx.lastPage = 1; pages.length = 0;
+ctx.history = []; ctx.activeFilters = { category: 'mirror-numbers' }; ctx.lastPage = 1; pages.length = 0;
 await say('Koi bhi apne hisaab se bata');
 check('asking again moves to the next page', () => assert.strictEqual(Number(pages[0]), 2));
 

@@ -17,7 +17,9 @@ import { getVoicePromptLines, getListFooter, getNoMatchReply, getNeedNumberForLi
 import {
   SALES_PROMPT_LINES, isComplaint, getComplaintReply, detectSalesMove, findRecentNumber, getPriceReply,
   getElsewhereReply, getThinkingReply, findCheaperOptions, getCheaperNote, findNearestOptions, withGst,
+  ASKS_CHEAPEST, getCheapestIntro, describePattern, priceAfterCoupon, eligibleCoupon,
 } from './salesFlow.js';
+import { FEATURED, getFeaturedIntro, pickBest, getPickLine, PICK_IN_REPLY } from './recommend.js';
 import { findAlternativeNumbers } from './numberClassifier.js';
 import { 
   getOfficeHoursStatus as getHelperOfficeHoursStatus, 
@@ -571,7 +573,7 @@ export function buildSystemPrompt(ctx) {
   L.push('- "unique" / "without repeat" / "without repeat number" / "no repeat" / "bina repeat" / "non repeating" → "category": "unique-numbers"');
   L.push('- "total six" / "total number six" / "total 6" / "sum 6" / "lucky total 6" / "ank 6" → "scoreSum": 6 (convert word numbers to digits: one=1, two=2, three=3, four=4, five=5, six=6, seven=7, eight=8, nine=9)');
   L.push('- Standalone digit patterns like "020202", "9999", "007" → SEARCH_JSON:{"anywhere":"020202"}. 🛑 NEVER treat standalone digit patterns as a rupee budget or price!');
-  L.push('- "not very costly" / "not costly" / "cheap" / "sasta" / "budget friendly" → "sortPrice":"lowToHigh" and add "maxPrice":15000 if customer did not state an exact budget.');
+  L.push('- "not very costly" / "not costly" / "cheap" / "sasta" / "budget friendly" → "sortPrice":"lowToHigh". NEVER invent a maxPrice the customer did not say.');
   L.push('');
   L.push('MULTI-FILTER COMBINATIONS (always combine when customer refines):');
   L.push('- "total number six without repeat number" → SEARCH_JSON:{"category":"unique-numbers","scoreSum":6}');
@@ -589,7 +591,7 @@ export function buildSystemPrompt(ctx) {
   L.push('- Customer asks for "mirror numbers 30k budget" → SEARCH_JSON:{"category":"mirror-numbers","maxPrice":30000}');
   L.push('- ONLY if the search returns 0 results, THEN say: "Is budget mein [category] available nahi hain, lekin aap budget thoda badhayein ya koi aur category try karein. Yeh categories try kar sakte hain: ..." and suggest an alternate SEARCH_JSON.');
   L.push('- 🛑 DO NOT say "penta/hexa/mirror numbers ₹1 lakh se aate hain" or any hardcoded minimum price — live inventory has numbers starting from ₹10,000 in penta, ₹44,000 in hexa, ₹59,000 in mirror. Prices keep changing!');
-  L.push('- ALWAYS add "sortPrice":"lowToHigh" automatically when customer mentions a budget, so cheapest options appear first.');
+  L.push('- A budget is the total the customer pays, GST included. Do not add sortPrice for a budget: the system shows the numbers closest to the budget first.');
   L.push('');
   L.push('INSTANT ACTIVATION & STATE-SPECIFIC (DFO) FILTERS:');
   L.push('- "isDirectFromOperator": "true" (use when customer specifically asks for instant 5-10 min activation numbers)');
@@ -597,7 +599,7 @@ export function buildSystemPrompt(ctx) {
   L.push('');
   if (af) {
     L.push('CURRENT ACTIVE SEARCH FILTERS: ' + af);
-    L.push('- REFINEMENT: Merge new constraint with active filters. When customer adds a budget to an existing category search, ALWAYS combine both: e.g. {"category":"penta-numbers","maxPrice":10000,"sortPrice":"lowToHigh"}. NEVER discard the category just because of budget!');
+    L.push('- REFINEMENT: Merge new constraint with active filters. When customer adds a budget to an existing category search, ALWAYS combine both: e.g. {"category":"penta-numbers","maxPrice":10000}. NEVER discard the category just because of budget!');
     L.push('- NEW SEARCH (completely different pattern/category): DISCARD active filters, output only new JSON.');
     L.push('');
   }
@@ -1282,14 +1284,15 @@ export function validateProductsAgainstConstraints(products, constraints) {
     if (constraints.maxPrice != null && !isNaN(Number(constraints.maxPrice))) {
       const maxP = Number(constraints.maxPrice);
       const price = p.pricing?.nwFinalPrice || p.pricing?.nwBasePrice?.inr || 0;
-      if (price > 0 && price > maxP) return false;
+      // maxPrice is the customer's budget, GST included
+      if (price > 0 && withGst(price) > maxP) return false;
     }
 
     // 7. minPrice check
     if (constraints.minPrice != null && !isNaN(Number(constraints.minPrice))) {
       const minP = Number(constraints.minPrice);
       const price = p.pricing?.nwFinalPrice || p.pricing?.nwBasePrice?.inr || 0;
-      if (price > 0 && price < minP) return false;
+      if (price > 0 && withGst(price) < minP) return false;
     }
 
     // 8. scoreSum check (if explicitly requested)
@@ -1302,7 +1305,7 @@ export function validateProductsAgainstConstraints(products, constraints) {
   });
 }
 
-export function formatProducts(products, totalCount, currentPage, totalPages, lang) {
+export function formatProducts(products, totalCount, currentPage, totalPages, lang, options = {}) {
   if (!products || products.length === 0) return null;
 
   const lines = [];
@@ -1342,7 +1345,9 @@ export function formatProducts(products, totalCount, currentPage, totalPages, la
     lines.push('');
   });
 
-  return lines.join('\n') + getListFooter(lang, currentPage < totalPages);
+  const choice = pickBest(products, options);
+  const pickLine = choice ? getPickLine(lang, choice, formatProductNumberForWhatsApp(choice.product)) : '';
+  return lines.join('\n') + getListFooter(lang, currentPage < totalPages, pickLine);
 }
 
 /**
@@ -1746,9 +1751,6 @@ export function extractFallbackSearchJSON(text, activeFilters = {}) {
   // "not very costly", "not costly", "not too expensive", "cheap", "sasta"
   if (/\b(?:not\s*(?:very\s*)?costly|not\s*(?:too\s*)?expensive|budget\s*friendly|sast[aei]|cheap|affordable)\b/i.test(lower)) {
     query.sortPrice = 'lowToHigh';
-    if (!budgetVal && (!activeFilters || !activeFilters.maxPrice)) {
-      budgetVal = 15000;
-    }
     detected = true;
   }
 
@@ -2481,8 +2483,35 @@ export function getGstNumberExplanation(lang, rawName) {
   }
 }
 
-// Price objections, "I'll think about it", "cheaper elsewhere" and "yes, show me cheaper ones".
+// Price objections, "I'll think about it", "cheaper elsewhere", "show cheaper ones".
 // Returns null when the AI should answer instead.
+function listOptions(customerContext, filters) {
+  return { luckySum: Number(filters?.scoreSum) || Number(customerContext.lifePathNumber) || null };
+}
+
+function listReply(lang, intro, result, filters, customerContext, model = 'sales-guard') {
+  return {
+    reply: `${intro}\n\n${formatProducts(result.products, result.totalCount, result.currentPage, result.totalPages, lang, listOptions(customerContext, filters))}`,
+    conversationalIntro: intro, searchJSON: filters, model, escalate: false,
+    totalCount: result.totalCount, totalPages: result.totalPages, currentPage: result.currentPage,
+  };
+}
+
+// "Saste batao": the cheapest of what they were looking at, and where that pattern starts
+async function showCheapest({ customerContext, target, lang }) {
+  const base = { ...(customerContext.activeFilters || {}) };
+  for (const k of ['maxPrice', 'minPrice', 'sortPrice']) delete base[k];
+  const targetSlug = normalizeCategorySlug(target?.category);
+  if (!Object.keys(base).length && targetSlug) base.category = targetSlug;
+  const filters = { ...base, sortPrice: 'lowToHigh' };
+  const result = await fetchNumbers(filters, 1);
+  const products = validateProductsAgainstConstraints(result.products, filters).filter(p => p.productMobileNumber !== target?.number);
+  if (!products.length) return null;
+  const from = Math.min(...products.map(p => withGst(p.pricing?.nwFinalPrice || 0)));
+  const intro = getCheapestIntro(lang, describePattern(base, lang), `₹${from.toLocaleString('en-IN')}`);
+  return listReply(lang, intro, { ...result, products }, filters, customerContext);
+}
+
 async function handleSalesMove(move, { userMessage, customerContext, history, lang }) {
   const reply = (text, extra = {}) => ({ reply: text, conversationalIntro: text, searchJSON: null, model: 'sales-guard', escalate: false, ...extra });
   if (move.type === 'elsewhere') return reply(getElsewhereReply(lang));
@@ -2505,54 +2534,81 @@ async function handleSalesMove(move, { userMessage, customerContext, history, la
       }
     }
   }
-  const activeBudget = Number(customerContext.activeFilters?.maxPrice) || null;
+  const active = customerContext.activeFilters || {};
+  const activeBudget = Number(active.maxPrice) || null;
+  const categorySlug = normalizeCategorySlug(target?.category) || active.category || null;
+  const coupons = customerContext.activeCoupons;
+
+  if (move.type === 'cheaper') return showCheapest({ customerContext, target, lang });
 
   if (move.type === 'price') {
-    const knownBudget = !target && !move.amount && move.kind === 'costly' ? activeBudget : null;
-    return reply(getPriceReply({ lang, target, coupons: customerContext.activeCoupons, move: { ...move, knownBudget }, history }));
+    if (!target) {
+      // "10000 me dikhao" with no number in the chat: the best numbers within that amount
+      if (move.amount) {
+        const found = await findCheaperOptions({ target: null, categorySlug, amount: move.amount, fetchNumbers, validate: validateProductsAgainstConstraints });
+        if (found) return listReply(lang, getCheaperNote(lang, found, move.amount), found.result, found.filters, customerContext);
+      }
+      if (move.kind === 'costly' && Object.keys(active).length) {
+        const cheapest = await showCheapest({ customerContext, target: null, lang });
+        if (cheapest) return cheapest;
+      }
+      const knownBudget = !move.amount && move.kind === 'costly' ? activeBudget : null;
+      return reply(getPriceReply({ lang, target: null, coupons, move: { ...move, knownBudget }, history }));
+    }
+    // Too costly or a lower offer: the honest answer for this number, plus similar ones that cost less
+    const best = priceAfterCoupon(Number(target.subtotal), eligibleCoupon(coupons, Number(target.subtotal)));
+    const wantsList = move.kind === 'costly' || (move.kind === 'counter' && move.amount < best);
+    const found = wantsList
+      ? await findCheaperOptions({ target, categorySlug, amount: move.kind === 'counter' ? move.amount : null, fetchNumbers, validate: validateProductsAgainstConstraints })
+      : null;
+    const text = getPriceReply({ lang, target, coupons, move, history, listFound: !!found });
+    return found ? listReply(lang, text, found.result, found.filters, customerContext) : reply(text);
   }
 
   // show_cheaper: the customer said yes to "shall I show you cheaper ones?"
-  const amount = move.amount || (!target && activeBudget ? withGst(activeBudget) : null);
-  const categorySlug = normalizeCategorySlug(target?.category) || customerContext.activeFilters?.category || null;
+  const amount = move.amount || (!target ? activeBudget : null);
   const found = await findCheaperOptions({ target, categorySlug, amount, fetchNumbers, validate: validateProductsAgainstConstraints });
   if (!found) return target || amount ? reply(getNoMatchReply(lang, true)) : null;
-  const note = getCheaperNote(lang, found, amount);
-  const { result, filters } = found;
-  return reply(`${note}\n\n${formatProducts(result.products, result.totalCount, result.currentPage, result.totalPages, lang)}`, {
-    conversationalIntro: note, searchJSON: filters, totalCount: result.totalCount, totalPages: result.totalPages, currentPage: result.currentPage,
-  });
+  return listReply(lang, getCheaperNote(lang, found, amount), found.result, found.filters, customerContext);
 }
 
-// "Any good numbers?", "you choose", "okay show me": send real numbers at once.
+// "Any good numbers?", "you choose", "okay show me": suggest a pattern and show it at once.
 async function showOpenList({ userMessage, customerContext, history, lang }) {
   const lastBot = [...history].reverse().find(h => h.role === 'bot')?.text || '';
-  const asksGenerally = /(?:numbers?|nambar|namber|nmbr)|नंबर/i.test(userMessage);
+  const asksGenerally = /(?:numbers?|nambar|namber|nmbr)|नंबर/i.test(userMessage);
   // "okay bata" after "I'd suggest mirror numbers" means mirror numbers
-  const category = asksGenerally ? null : extractFallbackSearchJSON(lastBot)?.category || null;
+  const suggested = asksGenerally ? null : extractFallbackSearchJSON(lastBot)?.category || null;
   const budget = Number(customerContext.activeFilters?.maxPrice) || null;
-  const base = budget ? { maxPrice: budget } : { minPrice: 1 };
-  for (const filters of [category ? { ...base, category } : null, base].filter(Boolean)) {
+  const base = budget ? { maxPrice: budget, sortPrice: 'highToLow' } : {};
+  const seen = customerContext.activeFilters || {};
+  const same = f => Object.keys(f).length === Object.keys(seen).length && Object.entries(f).every(([k, v]) => String(seen[k]) === String(v));
+  const options = (suggested ? [suggested] : FEATURED).map(category => ({ ...base, category }));
+  options.push(budget ? base : { minPrice: 1 });
+  for (const filters of options) {
     // Asking again moves to the next page instead of repeating the same numbers
-    const seen = customerContext.activeFilters || {};
-    const repeat = Object.keys(filters).length === Object.keys(seen).length && Object.entries(filters).every(([k, v]) => String(seen[k]) === String(v));
+    const repeat = same(filters);
     let result = await fetchNumbers(filters, repeat ? (customerContext.lastPage || 1) + 1 : 1);
     if (repeat && !result.products?.length) result = await fetchNumbers(filters, 1);
     const products = validateProductsAgainstConstraints(result.products, filters);
     if (!products.length) continue;
-    const intro = getOpenListIntro(lang, filters.category ? formatCategoryName(filters.category) : null);
-    return {
-      reply: `${intro}
-
-${formatProducts(products, result.totalCount, result.currentPage, result.totalPages, lang)}`,
-      conversationalIntro: intro, searchJSON: filters, model: 'open-list-guard', escalate: false,
-      totalCount: result.totalCount, totalPages: result.totalPages, currentPage: result.currentPage,
-    };
+    const intro = (!suggested && filters.category && getFeaturedIntro(lang, filters.category, budget))
+      || getOpenListIntro(lang, filters.category ? formatCategoryName(filters.category) : null);
+    return listReply(lang, intro, { ...result, products }, filters, customerContext, 'open-list-guard');
   }
   return null;
 }
 
 export async function runAgent(opts) {
+  const res = await runAgentInner(opts);
+  // Keep Eva's pick in the saved chat, so "yeh wala" or "mehenga hai" next refers to it
+  const pickMatch = res?.reply?.match(PICK_IN_REPLY);
+  if (pickMatch && typeof res.conversationalIntro === 'string' && !res.conversationalIntro.includes(pickMatch[1])) {
+    res.conversationalIntro = `${res.conversationalIntro}\n⭐ ${pickMatch[1]}`.trim();
+  }
+  return res;
+}
+
+async function runAgentInner(opts) {
   const userMessage = opts.userMessage;
   const customerContext = opts.customerContext || {};
   const page = opts.page || 1;
@@ -3341,6 +3397,11 @@ export async function runAgent(opts) {
     effectiveSearchJSON = undefined;
     conversationalText = removeSearchPromises(conversationalText);
   }
+  // A budget shows the numbers closest to it first, unless they asked for the cheapest
+  if (effectiveSearchJSON && effectiveSearchJSON.maxPrice && effectiveSearchJSON.sortPrice === 'lowToHigh' && !ASKS_CHEAPEST.test(userMessage)) {
+    effectiveSearchJSON = { ...effectiveSearchJSON };
+    delete effectiveSearchJSON.sortPrice;
+  }
 
   const docToSend = detectDocumentToSend(userMessage, customerContext);
   if (docToSend) {
@@ -3399,23 +3460,7 @@ export async function runAgent(opts) {
         // 1. Both category AND maxPrice present: relax narrow category to find numbers in requested budget!
         // But MUST preserve startsWith, endsWith, notContain, mustContain!
         if (effectiveSearchJSON.category && effectiveSearchJSON.maxPrice) {
-          const relaxedA = { ...effectiveSearchJSON };
-          delete relaxedA.category;
-          const resA = await fetchNumbers(relaxedA, 1);
-          const validA = validateProductsAgainstConstraints(resA.products, relaxedA);
-          if (validA && validA.length > 0) {
-            result = { ...resA, products: validA };
-            effectiveSearchJSON = relaxedA;
-            const catName = formatCategoryName(searchJSON?.category || effectiveSearchJSON.category);
-            const budgetFormatted = Number(effectiveSearchJSON.maxPrice).toLocaleString('en-IN');
-            if (lang === 'English') {
-              fallbackNote = `\n\n📌 *Note:* Pure ${catName} start in higher luxury price tiers. However, here are outstanding VIP numbers available within your *₹${budgetFormatted}* budget:`;
-            } else if (lang === 'Hindi') {
-              fallbackNote = `\n\n📌 *नोट:* ${catName} लक्ज़री सेगमेंट में आते हैं। लेकिन आपके *₹${budgetFormatted}* के बजट में ये शानदार VIP नंबर उपलब्ध हैं:`;
-            } else {
-              fallbackNote = `\n\n📌 *Note:* Pure ${catName} luxury segment mein aate hain. Lekin aapke *₹${budgetFormatted}* ke budget mein ye shandar VIP numbers available hain:`;
-            }
-          }
+          // Handled below by findNearestOptions, which also says where this category starts
         }
 
         // 2. Category + restrictive sub-filters (scoreSum, anywhere) had 0 results
@@ -3484,12 +3529,14 @@ export async function runAgent(opts) {
           result = near.result;
           effectiveSearchJSON = near.filters;
           fallbackNote = `\n\n${near.note}`;
+          // "Searching mirror numbers for you" no longer matches what is shown
+          conversationalText = removeSearchPromises(conversationalText);
         }
       }
 
       conversationalText = removeWaitPhrases(conversationalText);
       const productsBlock = formatProducts(
-        result.products, result.totalCount, result.currentPage, result.totalPages, lang
+        result.products, result.totalCount, result.currentPage, result.totalPages, lang, listOptions(customerContext, effectiveSearchJSON)
       );
 
       if (productsBlock) {

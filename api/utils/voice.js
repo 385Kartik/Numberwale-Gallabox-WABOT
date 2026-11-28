@@ -34,7 +34,9 @@ const SEARCH_PROMISE = /(?:search|dhoondh|check)\w*(?:\s+\w+){0,2}\s+(?:karti|ra
 
 export function removeSearchPromises(text) {
   if (!text) return text;
-  return text.split(/(?<=[.!?।—])\s*/).filter(sentence => !SEARCH_PROMISE.test(sentence)).join(' ').replace(/[\s—-]+$/, '').trim();
+  const kept = text.split(/(?<=[.!?।—])\s*/).filter(sentence => !SEARCH_PROMISE.test(sentence)).join(' ').replace(/[\s—-]+$/, '').trim();
+  // "Samajh sakti hoon—<removed>" still needs to end like a sentence
+  return kept && !/[.!?।🙂😊]$/u.test(kept) ? `${kept}.` : kept;
 }
 
 export function removeWaitPhrases(text) {
@@ -62,9 +64,9 @@ const FOOTERS = {
   Hinglish: ['Jo pasand aaye wo number bhej dijiye, payment link de dungi 🙂', 'Aur dekhne hain to *more* likhiye.', 'Team se baat karni ho to *agent* likhiye.'],
 };
 
-export function getListFooter(lang, hasMore) {
+export function getListFooter(lang, hasMore, pickLine = '') {
   const [pick, more, agent] = FOOTERS[lang] || FOOTERS.Hinglish;
-  return [pick, hasMore ? more : null, agent].filter(Boolean).join('\n');
+  return [pickLine || null, pick, hasMore ? more : null, agent].filter(Boolean).join('\n');
 }
 
 const NO_MATCH = {
