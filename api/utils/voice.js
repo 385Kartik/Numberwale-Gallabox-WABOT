@@ -29,9 +29,29 @@ export function getVoicePromptLines(customerTitle) {
 // The AI still says "wait a moment" sometimes, although the list is in the same message.
 const WAIT_PHRASE = /thodi\s+der|rukiye|rukiy?e?n|ek\s+(?:minute|second|moment)|(?:just\s+a|one)\s+(?:moment|minute|sec)|please\s+wait|थोड़ी\s+देर|रुकिए|થોડી\s*વાર|थोडा\s+वेळ/i;
 
+// "Search karti hoon" with no list below it reads as a broken reply
+const SEARCH_PROMISE = /(?:search|dhoondh|check)\w*(?:\s+\w+){0,2}\s+(?:karti|rahi|deti)|dikhati\s+h|dikha\s+rahi|(?:let\s+me|i(?:'ll|\s+will|\s+am|'m))\s+(?:search|find|check|show)|searching|खोज\s*रही|दिखाती\s+ह|ढूँ?ढ/i;
+
+export function removeSearchPromises(text) {
+  if (!text) return text;
+  return text.split(/(?<=[.!?।—])\s*/).filter(sentence => !SEARCH_PROMISE.test(sentence)).join(' ').replace(/[\s—-]+$/, '').trim();
+}
+
 export function removeWaitPhrases(text) {
   if (!text) return text;
   return text.split(/(?<=[.!?।])[ \t]+/).filter(sentence => !WAIT_PHRASE.test(sentence)).join(' ').trim();
+}
+
+const OPEN_LIST = {
+  English: c => `Sure, here are some ${c || 'good VIP numbers'} 🙂 Tell me your budget or favourite digits and I'll narrow them down.`,
+  Hindi: c => `जी, ये रहे कुछ ${c || 'अच्छे VIP नंबर'} 🙂 बजट या पसंदीदा अंक बताएँ तो और सही दिखा दूँगी।`,
+  Gujarati: c => `જી, આ રહ્યા થોડા ${c || 'સારા VIP નંબર'} 🙂 બજેટ કે ગમતા આંકડા કહો તો વધુ સારા બતાવું.`,
+  Marathi: c => `हो, हे काही ${c || 'चांगले VIP नंबर'} 🙂 बजेट किंवा आवडते अंक सांगा, म्हणजे अजून योग्य दाखवते.`,
+  Hinglish: c => `Ji, ye rahe kuch ${c || 'achhe VIP numbers'} 🙂 Budget ya pasandeeda digits batayein to aur sahi dikha doongi.`,
+};
+
+export function getOpenListIntro(lang, category) {
+  return (OPEN_LIST[lang] || OPEN_LIST.Hinglish)(category);
 }
 
 const FOOTERS = {

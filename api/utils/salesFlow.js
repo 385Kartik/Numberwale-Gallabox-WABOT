@@ -6,7 +6,7 @@
 
 export const SALES_PROMPT_LINES = [
   '## 🤝 SELLING WELL',
-  '- Understand before selling: if the need is unclear, ask one question (use, budget or favourite digits).',
+  '- When they ask to see numbers, show numbers first and ask about budget or digits afterwards. Ask a question first only when they have not asked to see anything.',
   '- When they hesitate: acknowledge it, give one true reason (official GST invoice, money back if porting fails, working since 2010), suggest the nearest thing that fits, and ask before listing numbers.',
   '- End with a gentle next step when it helps.',
   '- NEVER create false urgency or scarcity ("only today", "last piece", "someone else is buying"), never criticise other sellers, and never invent a discount.',

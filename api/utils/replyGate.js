@@ -6,7 +6,8 @@
 
 export const NUMBER_LIST_PROMPT_LINES = [
   '## 📋 WHEN TO SHOW NUMBER LISTS',
-  '- Output SEARCH_JSON ONLY when the customer is asking to see or search numbers (a digit pattern, category, budget, lucky total, or "show more options").',
+  '- Output SEARCH_JSON ONLY when the customer is asking to see or search numbers (a digit pattern, category, budget, lucky total, "show more options", asking whether you have good numbers, or leaving the choice to you).',
+  '- When they ask for good numbers or leave the choice to you, show numbers in that same reply. Do not first ask which style they like, and never write that you are searching without the SEARCH_JSON.',
   '- For normal conversation, negotiation ("kuch possible hai?", "kam karo"), payment, delivery, SIM or other questions, answer in words only: no SEARCH_JSON, and never say that options or numbers are listed below.',
   '- When the customer wants one specific number, talk only about that number, its price and its payment link. Do not suggest other numbers unless they ask.',
 ];
@@ -39,10 +40,37 @@ const BOT_OFFERED_NUMBERS = /dikha|bhej|show|send|options|numbers|search|explore
 
 const TEN_DIGITS = /(?:\+?91[\s-]*)?\d(?:[\s-]?\d){9}/g;
 
+// "Koi achhe VIP numbers hai?", "apne hisaab se bata", "okay bata": show numbers straight away
+const GOOD = 'ach+h?[aei]|ac+h?he|accha|acche|acchi|best|good|nice|badhiya|mast|premium|latest|top|vip|fancy';
+const ASKS_FOR_GOOD_NUMBERS = new RegExp(
+  `\\b(?:${GOOD}|koi|kuch|any|some)\\b[^?.!]{0,30}?\\b(?:numbers?|nambar|namber|nmbr)\\b[^.!]{0,25}?(?:\\b(?:hai|hain|h|he|milega|milenge|milta|bata\\w*|dikha\\w*|bhej\\w*|chahiye|chaiye|chahie|available|do)\\b|\\?|$)` +
+  `|\\b(?:do\\s+you\\s+have|show\\s+me|send\\s+me|i\\s+want|i\\s+need|looking\\s+for)\\b[^.!]{0,30}?\\bnumbers?\\b` +
+  `|कोई\\s+(?:अच्छे?\\s+)?(?:VIP\\s+)?नंबर|अच्छे\\s+(?:VIP\\s+)?नंबर\\s+(?:है|हैं|दिखा|बता|भेज)`, 'i');
+const LEAVES_IT_TO_EVA = /\b(?:(?:apne|aapke|aapne|tumhare|tere)\s+(?:hisaa?b|according)|koi\s+(?:sa\s+)?bhi\s+(?:bata|dikha|bhej|de|chalega)\w*|kuch\s+bhi\s+(?:bata|dikha|bhej)\w*|(?:aap|tum)\s+(?:hi\s+)?(?:bata\s+do|batao|bataiye|suggest|choose)|you\s+(?:suggest|choose|pick|recommend)|suggest\s+(?:karo|kar|me|some|kijiye)|kaun\s?sa\s+(?:pattern|number)\s+(?:sabse\s+)?(?:ach+h?a|acha|best|sahi)|which\s+(?:pattern|number)\s+is\s+(?:good|best))\b|अपने\s+हिसाब\s+से/i;
+const JUST_SHOW = /^\W*(?:(?:ok|okay|yes|ha|haa|haan|han|ji|theek\s+hai|thik\s+hai|acha|achha|sure|please|pls|plz)\W+)*(?:bata|batao|bataiye|bata\s+do|bta|btao|dikha|dikhao|dikhaiye|dikha\s+do|bhej|bhejo|bhej\s+do|send|show|show\s+me)(?:\s+(?:do|na|ji|please|pls|plz))*\W*$/i;
+const ABOUT_SOMETHING_ELSE = /\b(?:helpline|care|contact|customer|whatsapp|phone|office|gst|account|bank|upi|pin\s?code|pincode|order|invoice|aapka\s+number|your\s+number|mera|meri|my|question|nahi|nhi|not)\b/i;
+const MENTIONS_NUMBERS = /\b(?:numbers?|mirror|pattern|vip|series|ending|doubling|triple|tetra|786|options?)\b|नंबर|નંબર/i;
+
+/** True when the customer wants to see numbers but has not said which kind. */
+export function isOpenNumberRequest(message, history = []) {
+  const text = String(message || '').trim();
+  if (!text || (text.match(TEN_DIGITS) || []).length || /\d/.test(text)) return false;
+  if (DECLINE.test(text) || NEGOTIATION.test(text) || SERVICE_TOPIC.test(text) || UNRELATED_TASK.test(text) || THIS_ONE.test(text)) return false;
+  if (ABOUT_SOMETHING_ELSE.test(text)) return false;
+
+  const lastBot = [...history].reverse().find(h => h.role === 'bot')?.text || '';
+  // "okay bata" only means numbers when Eva was just talking about numbers
+  if (JUST_SHOW.test(text)) return MENTIONS_NUMBERS.test(lastBot);
+  if (LEAVES_IT_TO_EVA.test(text)) return true;
+  // A named pattern or budget goes through the normal search instead
+  return ASKS_FOR_GOOD_NUMBERS.test(text) && !SEARCH_CRITERIA.test(text.replace(/\b(?:vip|fancy)\b/gi, ''));
+}
+
 export function wantsNumberList(message, history = []) {
   if (!message || typeof message !== 'string') return false;
   const text = message.trim();
   if (DECLINE.test(text)) return false;
+  if (isOpenNumberRequest(text, history)) return true;
 
   const withoutMobile = text.replace(TEN_DIGITS, ' ');
   if (ASKS_TO_SEE.test(withoutMobile) || SEARCH_CRITERIA.test(withoutMobile)) return true;

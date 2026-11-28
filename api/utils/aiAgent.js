@@ -12,8 +12,8 @@ import { fetchProductByNumber, fetchActiveBotCoupon, fetchActiveBotCoupons, getM
 import { detectLanguage } from './agentEngine.js';
 import { resolveCustomerGender } from './genderDetector.js';
 import { SCOPE_PROMPT_LINES, isObviousOffTopicQuery, getOffTopicReply } from './offTopicGuard.js';
-import { NUMBER_LIST_PROMPT_LINES, wantsNumberList, shouldSendSingleNumber, getSingleNumberReply, getClarifyingReply } from './replyGate.js';
-import { getVoicePromptLines, getListFooter, getNoMatchReply, getNeedNumberForLinkReply, removeWaitPhrases } from './voice.js';
+import { NUMBER_LIST_PROMPT_LINES, wantsNumberList, isOpenNumberRequest, shouldSendSingleNumber, getSingleNumberReply, getClarifyingReply } from './replyGate.js';
+import { getVoicePromptLines, getListFooter, getNoMatchReply, getNeedNumberForLinkReply, removeWaitPhrases, removeSearchPromises, getOpenListIntro } from './voice.js';
 import {
   SALES_PROMPT_LINES, isComplaint, getComplaintReply, detectSalesMove, findRecentNumber, getPriceReply,
   getElsewhereReply, getThinkingReply, findCheaperOptions, getCheaperNote, findNearestOptions, withGst,
@@ -2524,6 +2524,34 @@ async function handleSalesMove(move, { userMessage, customerContext, history, la
   });
 }
 
+// "Any good numbers?", "you choose", "okay show me": send real numbers at once.
+async function showOpenList({ userMessage, customerContext, history, lang }) {
+  const lastBot = [...history].reverse().find(h => h.role === 'bot')?.text || '';
+  const asksGenerally = /(?:numbers?|nambar|namber|nmbr)|नंबर/i.test(userMessage);
+  // "okay bata" after "I'd suggest mirror numbers" means mirror numbers
+  const category = asksGenerally ? null : extractFallbackSearchJSON(lastBot)?.category || null;
+  const budget = Number(customerContext.activeFilters?.maxPrice) || null;
+  const base = budget ? { maxPrice: budget } : { minPrice: 1 };
+  for (const filters of [category ? { ...base, category } : null, base].filter(Boolean)) {
+    // Asking again moves to the next page instead of repeating the same numbers
+    const seen = customerContext.activeFilters || {};
+    const repeat = Object.keys(filters).length === Object.keys(seen).length && Object.entries(filters).every(([k, v]) => String(seen[k]) === String(v));
+    let result = await fetchNumbers(filters, repeat ? (customerContext.lastPage || 1) + 1 : 1);
+    if (repeat && !result.products?.length) result = await fetchNumbers(filters, 1);
+    const products = validateProductsAgainstConstraints(result.products, filters);
+    if (!products.length) continue;
+    const intro = getOpenListIntro(lang, filters.category ? formatCategoryName(filters.category) : null);
+    return {
+      reply: `${intro}
+
+${formatProducts(products, result.totalCount, result.currentPage, result.totalPages, lang)}`,
+      conversationalIntro: intro, searchJSON: filters, model: 'open-list-guard', escalate: false,
+      totalCount: result.totalCount, totalPages: result.totalPages, currentPage: result.currentPage,
+    };
+  }
+  return null;
+}
+
 export async function runAgent(opts) {
   const userMessage = opts.userMessage;
   const customerContext = opts.customerContext || {};
@@ -3073,6 +3101,15 @@ export async function runAgent(opts) {
     }
   }
 
+  // ── Open request for numbers: show them now instead of asking which style ──
+  if (isOpenNumberRequest(userMessage, history) && !isCustomSoftwareQuery(userMessage, history)) {
+    const openList = await showOpenList({ userMessage, customerContext, history, lang });
+    if (openList) {
+      console.log('[Agent] 📋 Open number request: showing numbers');
+      return openList;
+    }
+  }
+
   // ── Fast Intercept: one specific available number → that number, price and payment link only ──
   if (shouldSendSingleNumber(userMessage, customerContext.targetProduct, numberSource)) {
     console.log(`[Agent] 🎯 Single number reply for ${customerContext.targetProduct.number}`);
@@ -3302,6 +3339,7 @@ export async function runAgent(opts) {
   if (!listWanted && effectiveSearchJSON !== undefined) {
     console.log('[Agent] 💬 No number list: this message is not asking for numbers.');
     effectiveSearchJSON = undefined;
+    conversationalText = removeSearchPromises(conversationalText);
   }
 
   const docToSend = detectDocumentToSend(userMessage, customerContext);
