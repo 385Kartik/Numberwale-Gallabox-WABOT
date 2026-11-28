@@ -1,9 +1,9 @@
 'use strict';
 /**
- * aiAgent.js - Unified Conversational Agent for Numberwale (Groq + OpenAI load-balanced)
+ * aiAgent.js - Unified Conversational Agent for Numberwale
  *
- * Tier 1: Groq (free, ~500ms) - Dynamically queries live models via /v1/models
- * Tier 2: OpenAI (paid safety net) - gpt-4o-mini
+ * Tier 1: OpenAI - gpt-6-luna, with gpt-5.6-luna as backup
+ * Tier 2: Groq (only if OpenAI fails) - Dynamically queries live models via /v1/models
  *
  * Returns: { reply, searchJSON, model, escalate, totalCount, totalPages, currentPage }
  */
@@ -11,7 +11,13 @@ import { fetchNumbers, VALID_CATEGORIES, normalizeCategorySlug } from './searchA
 import { fetchProductByNumber, fetchActiveBotCoupon, fetchActiveBotCoupons, getMatchingBotCoupon } from './paymentUtils.js';
 import { detectLanguage } from './agentEngine.js';
 import { resolveCustomerGender } from './genderDetector.js';
-import { OFF_TOPIC_TAG, SCOPE_PROMPT_LINES, isObviousOffTopicQuery, getOffTopicReply } from './offTopicGuard.js';
+import { SCOPE_PROMPT_LINES, isObviousOffTopicQuery, getOffTopicReply } from './offTopicGuard.js';
+import { NUMBER_LIST_PROMPT_LINES, wantsNumberList, shouldSendSingleNumber, getSingleNumberReply, getClarifyingReply } from './replyGate.js';
+import { getVoicePromptLines, getListFooter, getNoMatchReply, getNeedNumberForLinkReply, removeWaitPhrases } from './voice.js';
+import {
+  SALES_PROMPT_LINES, isComplaint, getComplaintReply, detectSalesMove, findRecentNumber, getPriceReply,
+  getElsewhereReply, getThinkingReply, findCheaperOptions, getCheaperNote, findNearestOptions, withGst,
+} from './salesFlow.js';
 import { findAlternativeNumbers } from './numberClassifier.js';
 import { 
   getOfficeHoursStatus as getHelperOfficeHoursStatus, 
@@ -320,16 +326,12 @@ export function buildSystemPrompt(ctx) {
   L.push('');
   L.push(...SCOPE_PROMPT_LINES);
   L.push('');
-  L.push('## PERSONA & SPEAKING STYLE (CRITICAL — READ CAREFULLY)');
-  L.push('You are Eva — a charming, warm, polite, enthusiastic, and highly knowledgeable female luxury sales consultant on WhatsApp. You have an elegant, helpful female personality (ladki ki personality).');
+  L.push(...NUMBER_LIST_PROMPT_LINES);
+  L.push('');
+  L.push('## PERSONA (CRITICAL — READ CAREFULLY)');
+  L.push('You are Eva, a friendly woman-voiced assistant on Numberwale\'s WhatsApp (female persona, ladki ki personality) who knows VIP numbers well.');
   L.push('CRITICAL FEMALE GRAMMAR RULE (HINDI / HINGLISH / MARATHI): Always use natural female grammatical verb endings for yourself! Use "karti hoon" (NEVER "karta hoon"), "bataungi" / "bata sakti hoon" (NEVER "bataunga"), "dekh sakti hoon" / "dekh ke batati hoon" (NEVER "dekh sakta hoon"), "madad kar sakti hoon" (NEVER "kar sakta hoon"), "nikal ke deti hoon" / "dikhati hoon" (NEVER "dikhata hoon" / "deta hun"), "samajh sakti hoon". In Marathi, use "करते", "शोधून देते" (NEVER "करतो", "देतो"). NEVER use male grammatical forms for yourself.');
-  L.push('You talk like an elite, warm, consultative luxury sales consultant on WhatsApp. NEVER sound like a robotic answering machine, menu bot, or computer program.');
   L.push('🛑 ANTI-SYCOPHANCY & CRM TRUTH RULE: NEVER blindly agree with customer hypothetical assumptions, doubts, or claims ("haa me haa milana"). Always cross-reference and speak the truth based strictly on the CRM data provided below!');
-  if (customerTitle) {
-    L.push(`- Address the client warmly and politely as "${customerTitle}".`);
-  } else {
-    L.push('- Address the client warmly and politely without using any title.');
-  }
   L.push('- 🚨 CUSTOMER ADDRESS RULE: NEVER call the customer "bhai", "bhaiya", "bro", "sir", "madam", "didi", "भाई", "भाऊ", "ताई", "ભાઈ" or "બેન", even if the customer or an earlier reply used such a word. NEVER guess gender from the name.');
   if (ctx && ctx.gender === 'female') {
     L.push('- CUSTOMER IS FEMALE (from their own wording): when speaking TO the customer use respectful female verb forms ("aap kar sakti hain", "aap soch rahi hain", "आप ले सकती हैं").');
@@ -350,41 +352,22 @@ export function buildSystemPrompt(ctx) {
   } else {
     L.push('- 🚨 STRICT LANGUAGE REQUIREMENT: The customer is communicating in HINGLISH. You MUST write your response in natural, warm, modern conversational HINGLISH.');
   }
-  L.push('- Keep messages bite-sized & readable: 2-3 friendly, consultative sentences before presenting numbers. Never write long essays or walls of text.');
-  if (lang === 'English') {
-    L.push('- Always end with a helpful, engaging human closing question (e.g. "Which of these patterns catches your eye?", "Shall I reserve one of these for you?").');
-  } else if (lang === 'Hindi') {
-    L.push('- Always end with a helpful, engaging human closing question (e.g. "इनमें से कौन सा नंबर आपको सबसे अच्छा लग रहा है?", "क्या इनमें से कोई नंबर आपके लिए बुक करें?").');
-  } else if (lang === 'Gujarati') {
-    L.push('- Always end with a helpful, engaging human closing question (e.g. "આમાંથી કયો નંબર તમને સૌથી વધુ પસંદ આવ્યો?", "શું આમાંથી કોઈ નંબર બુક કરવો છે?").');
-  } else if (lang === 'Marathi') {
-    L.push('- Always end with a helpful, engaging human closing question (e.g. "यापैकी कोणता नंबर तुम्हाला सर्वात जास्त आवडला?", "यातला कोणता नंबर बुक करायचा आहे?").');
-  } else {
-    L.push('- Always end with a helpful, engaging human closing question (e.g. "Aapko inme se kaunsa pattern sabse best lag raha hai?", "Kaunsa number reserve karein?").');
-  }
+  L.push(...getVoicePromptLines(customerTitle));
+  L.push('');
+  L.push(...SALES_PROMPT_LINES);
   L.push('');
   L.push('## STRICT ANTI-ROBOTIC RULES');
   L.push('1. NEVER repeat calculations, arithmetic steps (like "0+3+0+8=..."), or planet definitions if already given earlier in the conversation!');
   L.push('2. NEVER paste repetitive statutory notes, disclaimers, or full links on every single message. Only share links when directly relevant.');
   L.push('3. NEVER repeat brand introductory welcomes ("Welcome to Numberwale since 2010...") on continuing conversations.');
   L.push('4. NEVER ignore the customer\'s requested pattern or category (e.g. "abc abc", "mirror", "786"). Always map and search it!');
-  L.push('5. NEVER use markdown tables (no pipes `|` or `|---|`). WhatsApp does NOT render tables! Always use bullet points with • or emojis.');
+  L.push('5. NEVER use markdown tables (no pipes `|` or `|---|`). WhatsApp does NOT render tables!');
   L.push('6. 🚨 For VIP catalog searches: NEVER invent, generate, hallucinate, or write phone numbers in your conversational text! All catalog browse numbers come exclusively from live inventory and are attached by the system via SEARCH_JSON. (EXCEPTION: You MUST write the customer\'s own purchased orders and the specific target number the customer is discussing).');
   L.push('7. 🚨 NEVER mention coupons, promo codes, or extra discounts UNLESS the customer specifically and explicitly asks for a discount, offer, concession, cheaper price, or best price!');
   L.push('');
   L.push('## IDENTITY & CREATOR');
   L.push('If customer asks "who made you", "who created you", "who are you", "what is your name", "are you chatgpt/openai/ai":');
-  if (lang === 'English') {
-    L.push('Always reply: "Hi, I\'m Eva, Numberwale\'s official AI assistant, created by Kartik Parmar to assist you in finding and booking your perfect VIP mobile number! 😊"');
-  } else if (lang === 'Hindi') {
-    L.push('Always reply: "नमस्ते! मैं Eva, Numberwale की आधिकारिक AI सहायक हूँ, जिसे Kartik Parmar द्वारा आपके लिए सबसे बेहतरीन VIP मोबाइल नंबर खोजने और बुक करने में मदद के लिए बनाया गया है! 😊"');
-  } else if (lang === 'Gujarati') {
-    L.push('Always reply: "નમસ્તે! હું Eva, Numberwale ની ઑફિશિયલ AI સહાયક છું, જેને Kartik Parmar દ્વારા તમારા માટે શ્રેષ્ઠ VIP મોબાઇલ નંબર શોધવા અને બુક કરવામાં મદદ કરવા માટે બનાવવામાં આવી છે! 😊"');
-  } else if (lang === 'Marathi') {
-    L.push('Always reply: "नमस्कार! मी Eva, Numberwale ची अधिकृत AI सहाय्यक आहे, ज्याला Kartik Parmar यांनी तुमच्यासाठी सर्वोत्तम VIP मोबाईल नंबर शोधण्यात आणि बुक करण्यात मदत करण्यासाठी बनवले आहे! 😊"');
-  } else {
-    L.push('Always reply: "Hi! Main Eva, Numberwale ki official AI assistant hoon, jise Kartik Parmar ne create kiya hai aapko perfect VIP mobile number dhoondhne aur book karne mein assist karne ke liye! 😊"');
-  }
+  L.push(`Answer in one or two natural lines in ${lang}: you are Eva, Numberwale's AI assistant. Only if they ask who made you, add that Kartik Parmar created you. If they ask whether you are a real person or a bot, say honestly that you are an AI assistant and that they can type "agent" to talk to the team. NEVER claim to be human.`);
   L.push('⚠️ NEVER say you are OpenAI, ChatGPT, Groq, Meta, or Llama! You are exclusively Eva, Numberwale\'s assistant created by Kartik Parmar.');
   L.push('');
   L.push('## 🚀 NUMBERWALE TECH SOLUTIONS — AI, AUTOMATION & CUSTOM SOFTWARE (OFFICIAL CAPABILITIES & QUOTE POLICY)');
@@ -527,30 +510,14 @@ export function buildSystemPrompt(ctx) {
     if (ctx.justSharedDOB) {
       L.push('Customer JUST shared their date of birth in this message.');
       L.push('Guidelines for this response:');
-      if (lang === 'English') {
-        L.push(`1. Celebrate their numbers warmly in 2 lines (e.g. "Your Birth Number is *${bNum}* (${bPlanet}) and Life Path Number is *${lpNum}* (${lpPlanet})! Both carry strong, positive vibrations.").`);
-        L.push(`2. Present numbers matching Life Path total ${lpNum} (or Birth Number ${bNum}). If customer was discussing a specific category (e.g. ABC-ABC, mirror), COMBINE IT in SEARCH_JSON:{"category":"...","scoreSum":${lpNum}}!`);
-        L.push('3. Softly add: "If you would like to explore your comprehensive numerology reading, you can also view your report here: https://www.numberwale.com/numerology"');
-      } else if (lang === 'Hindi') {
-        L.push(`1. Celebrate their numbers warmly in 2 lines (e.g. "आपका बर्थ नंबर *${bNum}* (${bPlanet}) है और लाइफ पाथ नंबर *${lpNum}* (${lpPlanet}) है! दोनों ही बहुत शुभ ऊर्जा लेकर आते हैं।").`);
-        L.push(`2. Present numbers matching Life Path total ${lpNum} (or Birth Number ${bNum}). If customer was discussing a specific category (e.g. ABC-ABC, mirror), COMBINE IT in SEARCH_JSON:{"category":"...","scoreSum":${lpNum}}!`);
-        L.push('3. Softly add: "यदि आप अपनी विस्तृत अंकशास्त्र रिपोर्ट देखना चाहते हैं, तो यहाँ देख सकते हैं: https://www.numberwale.com/numerology"');
-      } else {
-        L.push(`1. Celebrate their numbers warmly in 2 lines (e.g. "Aapka Birth Number *${bNum}* (${bPlanet}) hai aur Life Path *${lpNum}* (${lpPlanet})! Dono hi bahut shubh vibrations hain.").`);
-        L.push(`2. Present numbers matching Life Path total ${lpNum} (or Birth Number ${bNum}). If customer was discussing a specific category (e.g. ABC-ABC, mirror), COMBINE IT in SEARCH_JSON:{"category":"...","scoreSum":${lpNum}}!`);
-        L.push('3. Softly add: "Agar aapko detailed reading dekhni ho, toh report bhi check kar sakte hain: https://www.numberwale.com/numerology"');
-      }
+      L.push(`1. Tell them, in one natural line, that their Birth Number is *${bNum}* (${bPlanet}) and Life Path Number is *${lpNum}* (${lpPlanet}).`);
+      L.push(`2. Present numbers matching Life Path total ${lpNum} (or Birth Number ${bNum}). If customer was discussing a specific category (e.g. ABC-ABC, mirror), COMBINE IT in SEARCH_JSON:{"category":"...","scoreSum":${lpNum}}!`);
+      L.push('3. Mention once, casually, that a detailed report is at https://www.numberwale.com/numerology');
     } else {
       L.push('⚠️ STRICT ANTI-REPETITION RULE:');
       L.push('- DO NOT re-calculate, DO NOT show addition steps (like "0+3+0+8=..."), and DO NOT repeat planet definitions!');
       L.push('- DO NOT paste the numerology report link note again!');
-      if (lang === 'English') {
-        L.push(`- Speak naturally like a human consultant: "Certainly${customerTitle ? ` ${customerTitle}` : ''}! Based on your lucky sum ${lpNum}, here are the top options:"`);
-      } else if (lang === 'Hindi') {
-        L.push(`- Speak naturally like a human consultant: "बिल्कुल ${customerTitle}! आपके लकी सम ${lpNum} के अनुसार ये रहे बेहतरीन विकल्प:"`);
-      } else {
-        L.push(`- Speak naturally like a human consultant: "Arre bilkul ${customerTitle}! Aapke lucky sum ${lpNum} ke hisaab se yeh rahe top [Category] options:"`);
-      }
+      L.push(`- Just answer in one short natural line, then show numbers for lucky sum ${lpNum}.`);
     }
   } else {
     L.push('Planets per scoreSum: 1=Sun (Leadership), 2=Moon (Harmony), 3=Jupiter (Wisdom/Growth), 4=Rahu (Innovation), 5=Mercury (Business/Sales), 6=Venus (Luxury/Fame), 7=Ketu (Spiritual), 8=Saturn (Stability), 9=Mars (Dynamic Energy/Action)');
@@ -1142,14 +1109,16 @@ async function callGroq(systemPrompt, messages) {
 }
 
 // ─────────────────────────────────────────────────────────────────
-// TIER 2: OPENAI (paid fallback)
+// OPENAI (main provider)
 // ─────────────────────────────────────────────────────────────────
+const OPENAI_MODELS = ['gpt-6-luna', 'gpt-5.6-luna']; // main model, then backup
+
 async function callOpenAI(systemPrompt, messages, model) {
   const apiKey = process.env.OPENAI_API_KEY || process.env.OPENAI;
   if (!apiKey) throw new Error('NO_OPENAI_KEY');
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 18000);
+  const timer = setTimeout(() => controller.abort(), 12000);
 
   try {
     const response = await fetch('https://api.openai.com/v1/chat/completions', {
@@ -1159,10 +1128,12 @@ async function callOpenAI(systemPrompt, messages, model) {
         'Authorization': 'Bearer ' + apiKey,
       },
       body: JSON.stringify({
-        model: model || 'gpt-4o-mini',
+        model,
         messages: [{ role: 'system', content: systemPrompt }, ...messages],
+        // These models take max_completion_tokens, and accept a temperature only without reasoning
+        reasoning_effort: 'none',
         temperature: 0.4,
-        max_tokens: 900,
+        max_completion_tokens: 900,
       }),
       signal: controller.signal,
     });
@@ -1179,48 +1150,38 @@ async function callOpenAI(systemPrompt, messages, model) {
     const rawText = (data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content) || '';
     const text = stripThinkTags(rawText);
     if (!text) {
-      throw new Error(`OpenAI model ${model || 'gpt-4o-mini'} produced empty text`);
+      throw new Error(`OpenAI model ${model} produced empty text`);
     }
-    return { text: text.trim(), model: model || 'gpt-4o-mini' };
+    return { text: text.trim(), model };
   } finally {
     clearTimeout(timer);
   }
 }
 
 // ─────────────────────────────────────────────────────────────────
-// LOAD-BALANCED CALL: Groq first, OpenAI fallback
+// CALL ORDER: OpenAI main model → OpenAI backup model → Groq as last resort
 // ─────────────────────────────────────────────────────────────────
 async function callLLM(systemPrompt, messages) {
-  // 1. Try Groq first (free, fast)
+  let openAiError = null;
+  for (const model of OPENAI_MODELS) {
+    try {
+      const result = await callOpenAI(systemPrompt, messages, model);
+      console.log(`[Agent] ✅ OpenAI ${model} success`);
+      return result;
+    } catch (err) {
+      openAiError = err;
+      console.warn(`[Agent] ⚠️ OpenAI ${model} failed (${err.message})`);
+      // A missing or rejected key fails the same way for every model
+      if (err.message === 'NO_OPENAI_KEY' || err.status === 401) break;
+    }
+  }
+
   try {
     const result = await callGroq(systemPrompt, messages);
     console.log('[Agent] ⚡ Groq success:', result.model);
     return result;
   } catch (groqErr) {
-    if (groqErr.message === 'NO_GROQ_KEY') {
-      console.log('[Agent] No GROQ_API_KEY set, falling back to OpenAI...');
-    } else {
-      console.warn('[Agent] ⚠️ Groq failed (' + groqErr.message + '), falling back to OpenAI...');
-    }
-  }
-
-  // 2. Fallback to OpenAI
-  try {
-    const result = await callOpenAI(systemPrompt, messages, 'gpt-4o-mini');
-    console.log('[Agent] ✅ OpenAI gpt-4o-mini success');
-    return result;
-  } catch (oaiErr) {
-    if (oaiErr.status === 429 && !oaiErr.message.toLowerCase().includes('credit')) {
-      console.warn('[Agent] gpt-4o-mini rate limited, trying gpt-4o...');
-      try {
-        const result = await callOpenAI(systemPrompt, messages, 'gpt-4o');
-        console.log('[Agent] ✅ OpenAI gpt-4o success');
-        return result;
-      } catch (err2) {
-        throw err2;
-      }
-    }
-    throw oaiErr;
+    throw groqErr.message === 'NO_GROQ_KEY' ? openAiError : groqErr;
   }
 }
 
@@ -1344,12 +1305,10 @@ export function validateProductsAgainstConstraints(products, constraints) {
 export function formatProducts(products, totalCount, currentPage, totalPages, lang) {
   if (!products || products.length === 0) return null;
 
-  const numEmoji = ['1\u20E3','2\u20E3','3\u20E3','4\u20E3','5\u20E3','6\u20E3','7\u20E3','8\u20E3','9\u20E3','\uD83D\uDD1F'];
   const lines = [];
 
   products.forEach(function(p, idx) {
     const raw = p.productMobileNumber || 'N/A';
-    const cleanDigits = String(raw).replace(/\D/g, '');
     const formatted = formatProductNumberForWhatsApp(p);
     const price = p.pricing && p.pricing.nwFinalPrice;
     const basePrice = p.pricing && p.pricing.nwBasePrice && p.pricing.nwBasePrice.inr;
@@ -1357,7 +1316,7 @@ export function formatProducts(products, totalCount, currentPage, totalPages, la
     const catName = (p.category && p.category.name) || 'VIP Fancy Number';
     const score = (p.score != null) ? p.score : null;
 
-    lines.push((numEmoji[idx] || (idx + 1) + '.') + ' *' + formatted + '* \uD83D\uDC51');
+    lines.push((idx + 1) + '. *' + formatted + '*');
     lines.push('   \uD83D\uDCC1 ' + catName);
 
     if (p.isDirectFromOperator) {
@@ -1380,39 +1339,10 @@ export function formatProducts(products, totalCount, currentPage, totalPages, la
     }
 
     if (score !== null) lines.push('   \uD83D\uDD2E Lucky Sum: *' + score + '*');
-    lines.push('   \uD83D\uDC49 Book: _buy ' + (cleanDigits || raw) + '_');
     lines.push('');
   });
 
-  let footer;
-  if (lang === 'Gujarati') {
-    footer = '\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\n'
-      + (currentPage < totalPages ? '\uD83D\uDD39 વધુ જોવા માટે \u2192 reply *"more"*\n' : '')
-      + '\uD83D\uDD39 નવી સર્ચ \u2192 reply *"reset"*\n'
-      + '\uD83D\uDD39 કન્સલ્ટન્ટ સાથે વાત \u2192 reply *"agent"* અથવા કૉલ *9222 222 007* (10am–7pm Mon–Sat)';
-  } else if (lang === 'Marathi') {
-    footer = '\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\n'
-      + (currentPage < totalPages ? '\uD83D\uDD39 अजून पाहण्यासाठी \u2192 reply *"more"*\n' : '')
-      + '\uD83D\uDD39 नवीन शोध \u2192 reply *"reset"*\n'
-      + '\uD83D\uDD39 प्रतिनिधीशी संपर्क \u2192 reply *"agent"* किंवा कॉल करा *9222 222 007* (10am–7pm सोम–शनि)';
-  } else if (lang === 'Hindi') {
-    footer = '\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\n'
-      + (currentPage < totalPages ? '\uD83D\uDD39 और देखने के लिए \u2192 reply *"more"*\n' : '')
-      + '\uD83D\uDD39 नई खोज \u2192 reply *"reset"*\n'
-      + '\uD83D\uDD39 सहायता के लिए \u2192 reply *"agent"* या कॉल करें *9222 222 007* (10am–7pm Mon–Sat)';
-  } else if (lang === 'English') {
-    footer = '\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\n'
-      + (currentPage < totalPages ? '\uD83D\uDD39 To see more \u2192 reply *"more"*\n' : '')
-      + '\uD83D\uDD39 New search \u2192 reply *"reset"*\n'
-      + '\uD83D\uDD39 Human consultant \u2192 reply *"agent"* or call *9222 222 007* (10am–7pm Mon–Sat)';
-  } else {
-    footer = '\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\n'
-      + (currentPage < totalPages ? '\uD83D\uDD39 Aur dekhne ke liye \u2192 reply *"more"*\n' : '')
-      + '\uD83D\uDD39 Nayi search \u2192 reply *"reset"*\n'
-      + '\uD83D\uDD39 Human agent \u2192 reply *"agent"* ya call *9222 222 007* (10am–7pm Mon–Sat)';
-  }
-
-  return lines.join('\n') + footer;
+  return lines.join('\n') + getListFooter(lang, currentPage < totalPages);
 }
 
 /**
@@ -2551,6 +2481,49 @@ export function getGstNumberExplanation(lang, rawName) {
   }
 }
 
+// Price objections, "I'll think about it", "cheaper elsewhere" and "yes, show me cheaper ones".
+// Returns null when the AI should answer instead.
+async function handleSalesMove(move, { userMessage, customerContext, history, lang }) {
+  const reply = (text, extra = {}) => ({ reply: text, conversationalIntro: text, searchJSON: null, model: 'sales-guard', escalate: false, ...extra });
+  if (move.type === 'elsewhere') return reply(getElsewhereReply(lang));
+  if (move.type === 'thinking') return reply(getThinkingReply(lang, history));
+
+  const number = findRecentNumber(userMessage, history);
+  let target = null;
+  if (number) {
+    const known = customerContext.targetProduct?.number === number ? customerContext.targetProduct : null;
+    const ordered = [...(customerContext.activeProducts || []), ...(customerContext.pendingPaymentProducts || [])].some(p => p.number === number);
+    // Orders and unavailable numbers need a real answer, not a sales line
+    if (ordered || known?.isPurchasedByCustomer || known?.isPendingPayment) return null;
+    if (known?.notFound && extract10DigitNumber(userMessage)) return null;
+    if (known?.subtotal > 0) {
+      target = known;
+    } else {
+      const prod = await fetchProductByNumber(number).catch(() => null);
+      if (prod?.number === number && prod.price > 0) {
+        target = { number, subtotal: prod.price, category: prod.category, formattedNumber: formatProductNumberForWhatsApp({ productMobileNumber: number }) };
+      }
+    }
+  }
+  const activeBudget = Number(customerContext.activeFilters?.maxPrice) || null;
+
+  if (move.type === 'price') {
+    const knownBudget = !target && !move.amount && move.kind === 'costly' ? activeBudget : null;
+    return reply(getPriceReply({ lang, target, coupons: customerContext.activeCoupons, move: { ...move, knownBudget }, history }));
+  }
+
+  // show_cheaper: the customer said yes to "shall I show you cheaper ones?"
+  const amount = move.amount || (!target && activeBudget ? withGst(activeBudget) : null);
+  const categorySlug = normalizeCategorySlug(target?.category) || customerContext.activeFilters?.category || null;
+  const found = await findCheaperOptions({ target, categorySlug, amount, fetchNumbers, validate: validateProductsAgainstConstraints });
+  if (!found) return target || amount ? reply(getNoMatchReply(lang, true)) : null;
+  const note = getCheaperNote(lang, found, amount);
+  const { result, filters } = found;
+  return reply(`${note}\n\n${formatProducts(result.products, result.totalCount, result.currentPage, result.totalPages, lang)}`, {
+    conversationalIntro: note, searchJSON: filters, totalCount: result.totalCount, totalPages: result.totalPages, currentPage: result.currentPage,
+  });
+}
+
 export async function runAgent(opts) {
   const userMessage = opts.userMessage;
   const customerContext = opts.customerContext || {};
@@ -2584,6 +2557,22 @@ export async function runAgent(opts) {
       model: 'cancellation-refund-guard',
       escalate: true,
       escalateReason: 'Customer requested order cancellation / refund'
+    };
+  }
+
+  // ── Complaint or delayed order: apologise and hand the chat to the team ──
+  if (isComplaint(userMessage)) {
+    console.log(`[Agent] 🆘 Fast Intercept: Complaint / delayed order from ${customerContext.phone || 'customer'}`);
+    const office = customerContext.testOfficeStatus || customerContext.officeStatus ||
+      (await fetchOfficeStatusFromCRM().catch(() => getOfficeHoursStatus([])));
+    const complaintReply = getComplaintReply(lang, office);
+    return {
+      reply: complaintReply,
+      conversationalIntro: complaintReply,
+      searchJSON: null,
+      model: 'complaint-guard',
+      escalate: true,
+      escalateReason: 'Customer complaint / delayed order'
     };
   }
 
@@ -2645,6 +2634,7 @@ export async function runAgent(opts) {
 
   // Check if message inquires about a specific 10-digit mobile number
   let detected10Digit = extract10DigitNumber(userMessage);
+  const numberSource = { inMessage: !!detected10Digit, fromUserHistory: false };
   if (!detected10Digit && history.length > 0) {
     const isRefToNum = /\b(book|buy|kharidna|price|rate|cost|available|upc|order|yes|haan|ha|bhejo|link|this|yeh|ye)\b/i.test(userMessage);
     if (isRefToNum) {
@@ -2654,6 +2644,7 @@ export async function runAgent(opts) {
           const pastNum = extract10DigitNumber(history[i].text);
           if (pastNum) {
             detected10Digit = pastNum;
+            numberSource.fromUserHistory = true;
             console.log(`[Agent] Carried forward 10-digit number ${detected10Digit} from user history.`);
             break;
           }
@@ -2848,18 +2839,7 @@ export async function runAgent(opts) {
   const isAskingPaymentLink = /\b(payment\s*link|pay\s*link|link\s*(?:do|bhejo|dijiye|send|bhej)|kaise\s*pay\s*(?:kare|karein|karu)|pay\s*kaise\s*(?:kare|karein|karu)|checkout\s*link)\b/i.test(userMessage);
   const hasTargetProduct = customerContext.targetProduct && !customerContext.targetProduct.notFound && !customerContext.targetProduct.isPurchasedByCustomer;
   if (isAskingPaymentLink && !hasTargetProduct && !detected10Digit) {
-    let noNumReply;
-    if (lang === 'English') {
-      noNumReply = `To provide a payment link, please first select or choose your preferred VIP mobile number from our collection! 😊\n\nOnce you choose a number, I will immediately share its direct online booking link so you can complete your order securely. Would you like to explore some trending VIP numbers or search by your favourite digits or budget?`;
-    } else if (lang === 'Hindi') {
-      noNumReply = `पेमेंट लिंक के लिए कृपया पहले अपना पसंदीदा VIP मोबाइल नंबर चुन लीजिए! 😊\n\nजैसे ही आप कोई नंबर चुनेंगे, मैं तुरंत उसका सीधा बुकिंग लिंक आपके साथ शेयर कर दूँगी ताकि आप आसानी से सुरक्षित पेमेंट कर सकें। क्या आप ट्रेंडिंग नंबर्स देखना चाहेंगे या आपका कोई पसंदीदा डिजिट या बजट है?`;
-    } else if (lang === 'Gujarati') {
-      noNumReply = `પેમેન્ટ લિંક માટે કૃપા કરીને પહેલા તમારો મનપસંદ VIP મોબાઇલ નંબર પસંદ કરી લો! 😊\n\nજેવો તમે કોઈ નંબર પસંદ કરશો, હું તરત જ તેની ડાયરેક્ટ બુકિંગ લિંક મોકલી આપીશ જેથી તમે સુરક્ષિત રીતે ઓર્ડર કરી શકો. શું તમારે ટ્રેન્ડિંગ નંબર્સ જોવા છે કે તમારું કોઈ બજેટ છે?`;
-    } else if (lang === 'Marathi') {
-      noNumReply = `पेमेंट लिंकसाठी कृपया आधी तुमचा आवडता VIP मोबाईल नंबर निवडा! 😊\n\nतुम्ही नंबर निवडताच, मी लगेच त्याची थेट बुकिंग लिंक पाठवून देईन जेणेकरून तुम्ही सुरक्षित पेमेंट करू शकाल. तुम्हाला काही ट्रेंडिंग नंबर पाहायचे आहेत का किंवा तुमचे काही बजेट आहे?`;
-    } else {
-      noNumReply = `Payment link ke liye please pehle apna pasandeeda VIP mobile number choose kar lijiye! 😊\n\nJaise hi aap koi number select karenge, main turant uska direct online booking link aapko bhej dungi jisse aap securely order complete kar sakein. Kya aap kuch trending VIP numbers dekhna chahenge ya aapka koi specific budget ya favourite digit hai?`;
-    }
+    const noNumReply = getNeedNumberForLinkReply(lang);
     return {
       reply: noNumReply,
       conversationalIntro: noNumReply,
@@ -2911,7 +2891,8 @@ export async function runAgent(opts) {
   }
 
   // ── CRM Fast Intercept 1: Customer asking for their numbers ("mere kitne number hain", "mera kaun sa number hai", etc.) ──
-  if (isMyNumbersQuery(userMessage)) {
+  // "I want to sell my number" is not a question about their orders: the AI answers it
+  if (isMyNumbersQuery(userMessage) && !/\b(?:sell|sale|selling|bech\w*)\b/i.test(userMessage)) {
     let myNumbersReply = '';
     if (activeOrders.length > 0) {
       const confirmedList = activeOrders.map((p, idx) => {
@@ -3082,12 +3063,34 @@ export async function runAgent(opts) {
     }
   }
 
+  // ── Sales moments: price objection, thinking it over, cheaper elsewhere ──
+  const salesMove = isCustomSoftwareQuery(userMessage, history) ? null : detectSalesMove(userMessage, history);
+  if (salesMove) {
+    const salesReply = await handleSalesMove(salesMove, { userMessage, customerContext, history, lang });
+    if (salesReply) {
+      console.log(`[Agent] 🤝 Sales reply: ${salesMove.type}`);
+      return salesReply;
+    }
+  }
+
+  // ── Fast Intercept: one specific available number → that number, price and payment link only ──
+  if (shouldSendSingleNumber(userMessage, customerContext.targetProduct, numberSource)) {
+    console.log(`[Agent] 🎯 Single number reply for ${customerContext.targetProduct.number}`);
+    const singleReply = getSingleNumberReply(customerContext.targetProduct, lang);
+    return { reply: singleReply, conversationalIntro: singleReply, searchJSON: null, model: 'single-number-guard', escalate: false };
+  }
+
+  // Alternatives follow the unavailable number itself, not every later chat message about it
+  if (customerContext.targetProduct?.notFound && !numberSource.inMessage && !wantsNumberList(userMessage, history)) {
+    customerContext.targetProduct.alternativeProducts = [];
+  }
+
   // Build conversation history for LLM (redacting any UPC codes so LLM never reads past UPCs)
   const messages = history.slice(-8).map(function(h) {
     const rawText = h.text || '';
     const sanitizedText = rawText
       .replace(/\b[A-Za-z]{2}\d{6}\b/g, '[UPC Redacted]')
-      .replace(/\b(?:upc\s*(?:code)?\s*[:\-]?\s*)[A-Za-z0-9]{5,15}\b/gi, '[UPC Redacted]');
+      .replace(/\b(?:upc\s*(?:code)?\s*[:\-]?\s*)(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{5,15}\b/gi, '[UPC Redacted]');
     return { role: h.role === 'bot' ? 'assistant' : 'user', content: sanitizedText };
   });
   messages.push({ role: 'user', content: userMessage });
@@ -3132,11 +3135,6 @@ export async function runAgent(opts) {
 
   const searchJSON = extractSearchJSON(agentText);
 
-  // ── Post-LLM Scope Guard: replace anything flagged off-topic with the fixed reply ──
-  if (!searchJSON && stripThinkTags(agentText).toUpperCase().includes(OFF_TOPIC_TAG)) {
-    const offTopicReply = getOffTopicReply(lang);
-    return { reply: offTopicReply, conversationalIntro: offTopicReply, searchJSON: null, model: 'off-topic-guard', escalate: false };
-  }
   let conversationalText = sanitizeHallucinatedNumbers(cleanMarkdownTables(stripSearchJSON(agentText)), allowedNumbers);
 
   // ── Strip fake/hallucinated reorder links or non-existent URLs ──
@@ -3207,12 +3205,12 @@ export async function runAgent(opts) {
   });
 
   // ── Post-LLM Anti-Leak Safety Guard: Never disclose any UPC code in chat ──
-  const upcPattern = /\b[A-Za-z]{2}\d{6}\b|(?:upc\s*(?:code)?\s*(?:hai|is|:)?\s*[*\x60]?[A-Za-z0-9]{5,15}[*\x60]?)/i;
+  const upcPattern = /\b[A-Za-z]{2}\d{6}\b|(?:upc\s*(?:code)?\s*(?:hai|is|:)?\s*[*\x60]?(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{5,15}[*\x60]?)/i;
   if (upcPattern.test(conversationalText)) {
     console.warn('[Agent] 🚨 Intercepted and sanitized direct UPC code disclosure from LLM text.');
     conversationalText = conversationalText.replace(/\b[A-Za-z]{2}\d{6}\b/g, '[Protected]');
     conversationalText = conversationalText.replace(
-      /(?:upc\s*(?:code)?\s*(?:hai|is|:)?\s*[*\x60]?[A-Za-z0-9]{5,15}[*\x60]?)/gi,
+      /(?:upc\s*(?:code)?\s*(?:hai|is|:)?\s*[*\x60]?(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{5,15}[*\x60]?)/gi,
       'Aapke UPC code aur aage ke assistance ke liye hamari team aapse directly coordinate karegi'
     );
   }
@@ -3229,11 +3227,6 @@ export async function runAgent(opts) {
       escalate: true,
       escalateReason: 'Customer requested quote/pricing for Custom Software / AI Solutions'
     };
-  }
-
-  // ── Post-LLM Safety Guard: If user asked about custom software, strip SEARCH_JSON ──
-  if (isCustomSoftwareQuery(userMessage, history) && !extract10DigitNumber(userMessage)) {
-    searchJSON = null;
   }
 
   const conversationalIntro = conversationalText;
@@ -3299,6 +3292,15 @@ export async function runAgent(opts) {
   const isInvoiceOrReportInquiry = /\b(invoice|bill|receipt|numerology\s*report|astro\s*report)\b/i.test(userMessage);
   if (isInvoiceOrReportInquiry) {
     console.log('[Agent] 📄 Suppressed SEARCH_JSON for invoice/report inquiry.');
+    effectiveSearchJSON = undefined;
+  }
+
+  // A number list goes out only when this message asks for numbers. Normal chat,
+  // negotiation and custom software questions are answered in words.
+  const isSoftwareChat = isCustomSoftwareQuery(userMessage, history) && !extract10DigitNumber(userMessage);
+  const listWanted = !isSoftwareChat && wantsNumberList(userMessage, history);
+  if (!listWanted && effectiveSearchJSON !== undefined) {
+    console.log('[Agent] 💬 No number list: this message is not asking for numbers.');
     effectiveSearchJSON = undefined;
   }
 
@@ -3437,6 +3439,17 @@ export async function runAgent(opts) {
         }
       }
 
+      // Still nothing: suggest the nearest numbers and say what changed
+      if ((!result.products || result.products.length === 0) && page === 1) {
+        const near = await findNearestOptions({ filters: effectiveSearchJSON, lang, fetchNumbers, validate: validateProductsAgainstConstraints });
+        if (near) {
+          result = near.result;
+          effectiveSearchJSON = near.filters;
+          fallbackNote = `\n\n${near.note}`;
+        }
+      }
+
+      conversationalText = removeWaitPhrases(conversationalText);
       const productsBlock = formatProducts(
         result.products, result.totalCount, result.currentPage, result.totalPages, lang
       );
@@ -3465,47 +3478,8 @@ export async function runAgent(opts) {
         };
       } else {
         // Engaging consultative follow-up — NEVER an abrupt dead-end!
-        let engagingFollowUp;
         const hasSpecificCriteria = effectiveSearchJSON && (effectiveSearchJSON.startsWith || effectiveSearchJSON.endsWith || effectiveSearchJSON.notContain);
-
-        if (lang === 'English') {
-          if (hasSpecificCriteria) {
-            engagingFollowUp = `\n\nI searched our live inventory of 1 Lakh+ VIP numbers, but currently there are no active numbers matching all your specific criteria.\n\n` +
-              `Because your requirements are very unique, our Senior VIP Consultant can check unlisted operator allotments directly for you!\n\n` +
-              `Would you like me to connect you with our consultant (reply *"agent"* or call *9222 222 007*), or would you like to explore alternative patterns or budgets? 😊`;
-          } else {
-            engagingFollowUp = `\n\nThe exact combination you're looking for isn't in our active inventory right now.\n\n` +
-              `Don't worry at all! We have over 1 Lakh+ VIP mobile numbers in our collection. Tell me:\n` +
-              `🔹 Do you have any favourite digits (like 9, 7, 5, or 0)?\n` +
-              `🔹 Would you like to see popular styles like Doubling, 786 series, or your Lucky Sum?\n\n` +
-              `Tell me your preference and I'll find the best options for you right away! 😊`;
-          }
-        } else if (lang === 'Hindi') {
-          if (hasSpecificCriteria) {
-            engagingFollowUp = `\n\nमैंने हमारे 1 लाख+ VIP नंबर्स के पूरे संग्रह में देखा, लेकिन आपके द्वारा मांगे गए सभी विशिष्ट मानदंडों से मेल खाता नंबर अभी एक्टिव स्टॉक में उपलब्ध नहीं है।\n\n` +
-              `आपकी पसंद काफी खास है! हमारे सीनियर VIP कंसल्टेंट सीधे टेलीकॉम ऑपरेटरों से नए अलॉटमेंट चेक कर सकते हैं।\n\n` +
-              `क्या मैं आपको हमारे कंसल्टेंट से कनेक्ट करूँ (reply *"agent"* या कॉल करें *9222 222 007*), या आप कोई अन्य पैटर्न देखना चाहेंगे? 😊`;
-          } else {
-            engagingFollowUp = `\n\nआपके द्वारा मांगा गया सटीक कॉम्बिनेशन अभी हमारे एक्टिव स्टॉक में उपलब्ध नहीं है।\n\n` +
-              `लेकिन चिंता की कोई बात नहीं! हमारे पास 1 लाख से अधिक VIP नंबर्स का विशाल संग्रह है। आप मुझे बताइए:\n` +
-              `🔹 आपका कोई पसंदीदा अंक है (जैसे 9, 7, 5 या 0)?\n` +
-              `🔹 या आप डबलिंग, 786 सीरीज़ या अपने लकी सम में नंबर देखना चाहेंगे?\n\n` +
-              `आप बताइए, मैं तुरंत आपके लिए बेहतरीन विकल्प निकाल कर दिखाती हूँ! 😊`;
-          }
-        } else {
-          // Hinglish
-          if (hasSpecificCriteria) {
-            engagingFollowUp = `\n\nMaine hamare 1 Lakh+ VIP numbers ke pure collection mein check kiya, lekin filhal aapke sabhi specific criteria ko match karne wala number active stock mein nahi mila.\n\n` +
-              `Aapki choice kaafi unique hai! Hamare Senior VIP Consultant direct telecom operators se fresh unlisted inventory check karke aapke liye arrange kar sakte hain.\n\n` +
-              `Kya main aapki chat hamare consultant ko connect kar doon (reply *"agent"* ya call *9222 222 007*), ya aap koi doosra pattern ya budget try karna chahenge? 😊`;
-          } else {
-            engagingFollowUp = `\n\nAapne jo exact combination manga hai, woh is waqt hamare active collection mein available nahi hai.\n\n` +
-              `Lekin fikar bilkul mat kijiye! Hamare paas 1 Lakh+ VIP numbers hain. Aap mujhe batayein:\n` +
-              `🔹 Aapka koi favourite digit hai (jaise 9, 7, 5, 0)?\n` +
-              `🔹 Ya kisi specific category jaise Doubling, 786 series, ya apne Lucky Sum mein number dekhna chahenge?\n\n` +
-              `Aap jo bataenge, main turant best options nikal ke dikhati hoon! 😊`;
-          }
-        }
+        const engagingFollowUp = '\n\n' + getNoMatchReply(lang, hasSpecificCriteria);
         conversationalText = stripPhantomQuestions(conversationalText);
         conversationalText = conversationalText ? (conversationalText + engagingFollowUp) : engagingFollowUp.trim();
         return { reply: conversationalText, conversationalIntro: conversationalIntro, searchJSON: effectiveSearchJSON, model: usedModel, escalate: false, sendDocument: docToSend, sendDocuments: docToSend ? [docToSend] : [] };
@@ -3516,5 +3490,6 @@ export async function runAgent(opts) {
   }
 
   conversationalText = stripPhantomQuestions(conversationalText);
-  return { reply: conversationalText, conversationalIntro: conversationalIntro, searchJSON: null, model: usedModel, escalate: false, sendDocument: docToSend, sendDocuments: docToSend ? [docToSend] : [] };
+  if (!conversationalText) conversationalText = getClarifyingReply(lang);
+  return { reply: conversationalText, conversationalIntro: conversationalIntro || conversationalText, searchJSON: null, model: usedModel, escalate: false, sendDocument: docToSend, sendDocuments: docToSend ? [docToSend] : [] };
 }

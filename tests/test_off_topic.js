@@ -48,7 +48,9 @@ for (const msg of offTopic) assert.strictEqual(isObviousOffTopicQuery(msg), true
 for (const msg of inScope) assert.strictEqual(isObviousOffTopicQuery(msg), false, `should allow: "${msg}"`);
 
 const prompt = buildSystemPrompt({ name: 'Asha', language: 'Hinglish', history: [] });
-assert.ok(prompt.includes('STRICT SCOPE') && prompt.includes('[OFF_TOPIC]'));
+assert.ok(prompt.includes('## 🚧 SCOPE') && prompt.includes('NEVER refuse short or unclear messages'));
+assert.ok(!prompt.includes('[OFF_TOPIC]'), 'the AI must not be able to trigger a canned refusal');
+assert.ok(prompt.includes('WHEN TO SHOW NUMBER LISTS'));
 
 // Obvious cases are answered without any AI call
 for (const msg of ['draft me a letter', 'where am i']) {

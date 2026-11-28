@@ -624,11 +624,11 @@ export default async function handler(req, res) {
         const closedLang = customerContext.language || 'English';
         let closedReply;
         if (closedLang === 'English') {
-          closedReply = `Your request has been noted. 👨‍💻 Our office is currently closed (${why}), so our executives will connect with you on ${when}.\n\nIn the meantime, feel free to ask me anything or search numbers!`;
+          closedReply = `Sure, I've noted it. Our office is closed right now (${why}), so the team will get in touch on ${when}.\n\nTill then you can ask me anything 🙂`;
         } else if (closedLang === 'Hindi') {
-          closedReply = `आपकी request नोट कर ली गई है। 👨‍💻 हमारा ऑफिस अभी बंद है (${why}), इसलिए हमारे executives आपसे ${when} को connect करेंगे।\n\nतब तक आप मुझसे कुछ भी पूछ सकते हैं या नंबर सर्च कर सकते हैं!`;
+          closedReply = `जी, नोट कर लिया है। ऑफिस अभी बंद है (${why}), इसलिए टीम आपसे ${when} को बात करेगी।\n\nतब तक आप मुझसे पूछ सकते हैं 🙂`;
         } else {
-          closedReply = `Aapki request note kar li gayi hai. 👨‍💻 Hamara office abhi band hai (${why}), isliye hamare executives aapse ${when} ko connect karenge.\n\nTab tak aap mujhse kuch bhi pooch sakte hain ya numbers search kar sakte hain!`;
+          closedReply = `Ji, note kar liya hai. Office abhi band hai (${why}), isliye team aapse ${when} ko baat karegi.\n\nTab tak aap mujhse pooch sakte hain 🙂`;
         }
         await sendToGallabox(customerPhone, closedReply, channelID);
         return res.status(200).json({ success: true, reason: 'agent_requested_office_closed' });
@@ -701,18 +701,16 @@ export default async function handler(req, res) {
       }, 2 * 60 * 1000);
 
       const lang = customerContext.language || 'English';
-      let errReply = "Your request has been sent to our executive. They'll connect within 2 minutes. 👨‍💻\n\nIn the meantime, feel free to ask me anything or search numbers!";
-      
-      if (lang === 'English') {
-        errReply = "Your request has been sent to our executive. They'll connect within 2 minutes. 👨‍💻\n\nIn the meantime, feel free to ask me anything or search numbers!";
-      } else if (lang === 'Hindi') {
-        errReply = "आपकी request हमारे executive को भेज दी गई है। वो 2 मिनट में connect होंगे। 👨‍💻\n\nतब तक आप मुझसे कुछ भी पूछ सकते हैं या नंबर सर्च कर सकते हैं!";
+      let errReply = "Sure, I've asked our team. Someone should join in about 2 minutes 🙂\n\nMeanwhile you can keep asking me.";
+
+      if (lang === 'Hindi') {
+        errReply = "जी, मैंने टीम को बता दिया है। लगभग 2 मिनट में कोई आपसे जुड़ जाएगा 🙂\n\nतब तक आप मुझसे पूछ सकते हैं।";
       } else if (lang === 'Gujarati') {
-        errReply = "તમારી request અમારા executive ને મોકલી દેવામાં આવી છે. તેઓ 2 મિનિટમાં connect થશે. 👨‍💻\n\nત્યાં સુધી તમે મને કંઈપણ પૂછી શકો છો અથવા નંબર શોધી શકો છો!";
+        errReply = "જી, મેં ટીમને જાણ કરી છે. લગભગ 2 મિનિટમાં કોઈ તમારી સાથે જોડાશે 🙂\n\nત્યાં સુધી તમે મને પૂછી શકો છો.";
       } else if (lang === 'Marathi') {
-        errReply = "तुमची request आमच्या executive ला पाठवली आहे. ते 2 मिनिटांत connect होतील. 👨‍💻\n\nतोपर्यंत तुम्ही मला काहीही विचारू शकता किंवा नंबर शोधू शकता!";
-      } else {
-        errReply = "Aapki request hamare executive ko bhej di gayi hai. Woh 2 minute mein connect honge. 👨‍💻\n\nTab tak aap mujhse kuch bhi pooch sakte hain ya numbers search kar sakte hain!";
+        errReply = "हो, मी टीमला कळवलं आहे. साधारण २ मिनिटांत कोणीतरी तुमच्याशी बोलेल 🙂\n\nतोपर्यंत तुम्ही मला विचारू शकता.";
+      } else if (lang === 'Hinglish') {
+        errReply = "Ji, maine team ko bata diya hai. Lagbhag 2 minute me koi aapse jud jayega 🙂\n\nTab tak aap mujhse pooch sakte hain.";
       }
 
       await sendToGallabox(customerPhone, errReply, channelID);
@@ -721,7 +719,7 @@ export default async function handler(req, res) {
 
     if (resetRegex.test(lowerMsg) && currentState === 'ACTIVE') {
       await resetActiveFilters(customerPhone);
-      const errReply = "✅ Aapka pichla search reset kar diya gaya hai.\n\nAap naya number kaisa chahte hain? (e.g., 'need mirror numbers')";
+      const errReply = "Theek hai, naye sire se dekhte hain 🙂 Kaisa number chahiye?";
       await sendToGallabox(customerPhone, errReply, channelID);
         return res.status(200).json({ success: true });
     }
@@ -846,7 +844,7 @@ export default async function handler(req, res) {
             if (r.ok) updateCustomerInfo(customerPhone, { leadSynced: true }).catch(() => {});
           }).catch(e => console.error(`[Webhook] Failed to sync lead to CRM:`, e.message));
 
-          const welcomeMsg = `Awesome, ${extractedName}! 🎉 Your Pincode ${extractedPin} (${locationDisplay}) has been saved.\n\nHi, I'm Eva, Numberwale's assistant! What kind of VIP mobile number are you looking for? (e.g. _9999 ending_, _mirror numbers_, _lucky total 5 or 6_, or share your budget) 😊`;
+          const welcomeMsg = `Thanks ${extractedName}! Noted: ${extractedPin} (${locationDisplay}).\n\nI'm Eva, Numberwale's assistant. What kind of number do you have in mind? Any favourite digits, or a budget?`;
           await sendToGallabox(customerPhone, welcomeMsg, channelID);
           return res.status(200).json({ success: true, reason: 'onboarded_direct' });
         } else {
@@ -861,7 +859,7 @@ export default async function handler(req, res) {
           customerContext.language = 'English';
 
           const greetName = (validParsedName || knownName) ? `Hi ${validParsedName || knownName}! ` : '';
-          const invalidReply = `${greetName}Welcome to Numberwale! 😊\n\nThe pincode *${parsed.pin}* is not valid.\n\nPlease share your *Name* and a valid *6-digit Indian Pincode* to check VIP numbers available in your area.\n\nExample: _Rahul 400001_`;
+          const invalidReply = `${greetName}The pincode *${parsed.pin}* doesn't look right. Could you check it and send your name and 6-digit pincode again?\n(For example: _Rahul 400001_)`;
           await sendToGallabox(customerPhone, invalidReply, channelID);
           return res.status(200).json({ success: true, reason: 'invalid_pincode_in_new' });
         }
@@ -873,7 +871,7 @@ export default async function handler(req, res) {
         customerContext.botState = 'AWAITING_INFO';
         customerContext.language = 'English';
 
-        const nameOnlyReply = `Welcome to Numberwale, ${validParsedName}! 🎉\n\nHi, I'm Eva, Numberwale's assistant! 😊\n\nTo check the best available VIP numbers and telecom circle availability for your area, please share your *6-digit Pincode*.\n\nExample: _400001_`;
+        const nameOnlyReply = `Hi ${validParsedName}, I'm Eva from Numberwale 🙂 Could you share your 6-digit pincode too? I'll check what's available in your area.`;
         await sendToGallabox(customerPhone, nameOnlyReply, channelID);
         return res.status(200).json({ success: true, reason: 'awaiting_pincode' });
       }
@@ -882,7 +880,7 @@ export default async function handler(req, res) {
       await updateCustomerInfo(customerPhone, { botState: 'AWAITING_INFO', language: 'English', pendingQuery: userMessage });
       customerContext.language = 'English';
       customerContext.botState = 'AWAITING_INFO';
-      const welcomeReply = "Welcome to Numberwale! 🎉\n\nHi, I'm Eva, Numberwale's assistant! 😊\n\nTo check the best available VIP numbers and telecom circle availability for your area, please type your *Name* and *6-digit Pincode*.\n\nExample: _Rahul 400001_";
+      const welcomeReply = "Hi! I'm Eva, Numberwale's assistant 🙂\n\nMay I have your name and 6-digit pincode? I'll check which numbers are available in your area.\n(For example: _Rahul 400001_)";
       await sendToGallabox(customerPhone, welcomeReply, channelID);
       return res.status(200).json({ success: true, reason: 'awaiting_info' });
     }
@@ -892,7 +890,7 @@ export default async function handler(req, res) {
       customerContext.language = 'English';
       customerContext.botState = 'AWAITING_INFO';
 
-      const welcomeReply = "Welcome to Numberwale! 🎉\n\nHi, I'm Eva, Numberwale's assistant! 😊\n\nTo check the best available VIP numbers and telecom circle availability for your area, please type your *Name* and *6-digit Pincode*.\n\nExample: _Rahul 400001_";
+      const welcomeReply = "Hi! I'm Eva, Numberwale's assistant 🙂\n\nMay I have your name and 6-digit pincode? I'll check which numbers are available in your area.\n(For example: _Rahul 400001_)";
       await sendToGallabox(customerPhone, welcomeReply, channelID);
       return res.status(200).json({ success: true, reason: 'awaiting_info' });
     }
@@ -949,34 +947,16 @@ export default async function handler(req, res) {
           }).catch(e => console.error(`[Webhook] Failed to sync lead to CRM:`, e.message));
 
           const lang = customerContext.language || 'English';
-          let instructions = `Awesome, ${extractedName}! 🎉 Your Pincode ${extractedPin} (${locationDisplay}) has been saved.\n\nWhat kind of VIP mobile number are you looking for? You can tell me:\n\n` +
-            `👑 _"9999 ending numbers"_\n` +
-            `👑 _"Mirror / Symmetry numbers"_\n` +
-            `👑 _"Sum total 5 or 6 lucky number"_\n` +
-            `👑 _"Budget under 25000"_\n\n` +
-            `Type your query and I will fetch the numbers! 😊`;
+          let instructions = `Thanks ${extractedName}! Noted: ${extractedPin} (${locationDisplay}).\n\nWhat kind of number do you have in mind? Any favourite digits, or a budget?`;
 
           if (lang === 'Hindi') {
-            instructions = `बढ़िया, ${extractedName}! 🎉 आपका पिनकोड ${extractedPin} (${locationDisplay}) सेव हो गया है।\n\nआप कैसा VIP मोबाइल नंबर ढूंढ रहे हैं? आप मुझे बता सकते हैं:\n\n` +
-              `👑 _"9999 ending numbers"_\n` +
-              `👑 _"Mirror / Symmetry numbers"_\n` +
-              `👑 _"Sum total 5 या 6 lucky number"_\n` +
-              `👑 _"Budget under 25000"_\n\n` +
-              `टाइप कीजिए और हम आपके लिए नंबर्स खोजेंगे! 😊`;
+            instructions = `धन्यवाद ${extractedName}! आपका पिनकोड ${extractedPin} (${locationDisplay}) नोट कर लिया है।\n\nकैसा नंबर चाहिए? कोई पसंदीदा अंक या बजट?`;
           } else if (lang === 'Gujarati') {
-            instructions = `સરસ, ${extractedName}! 🎉 તમારો પિનકોડ ${extractedPin} (${locationDisplay}) સેવ થઈ ગયો છે.\n\nતમે કેવો VIP મોબાઈલ નંબર શોધી રહ્યા છો? તમે મને કહી શકો છો:\n\n` +
-              `👑 _"9999 ending numbers"_\n` +
-              `👑 _"Mirror / Symmetry numbers"_\n` +
-              `👑 _"Sum total 5 અથવા 6 lucky number"_\n` +
-              `👑 _"Budget under 25000"_\n\n` +
-              `ટાઈપ કરો અને અમે તમારા માટે નંબર્સ શોધીશું! 😊`;
+            instructions = `આભાર ${extractedName}! તમારો પિનકોડ ${extractedPin} (${locationDisplay}) નોંધી લીધો છે.\n\nકેવો નંબર જોઈએ છે? કોઈ મનપસંદ આંકડા કે બજેટ?`;
           } else if (lang === 'Marathi') {
-            instructions = `उत्तम, ${extractedName}! 🎉 तुमचा पिनकोड ${extractedPin} (${locationDisplay}) सेव्ह झाला आहे.\n\nतुम्ही कसा VIP मोबाईल नंबर शोधत आहात? तुम्ही मला सांगू शकता:\n\n` +
-              `👑 _"9999 ending numbers"_\n` +
-              `👑 _"Mirror / Symmetry numbers"_\n` +
-              `👑 _"Sum total 5 किंवा 6 lucky number"_\n` +
-              `👑 _"Budget under 25000"_\n\n` +
-              `टाईप करा आणि आम्ही तुमच्यासाठी नंबर शोधू! 😊`;
+            instructions = `धन्यवाद ${extractedName}! तुमचा पिनकोड ${extractedPin} (${locationDisplay}) नोंदवला आहे.\n\nकसा नंबर हवा आहे? काही आवडते अंक किंवा बजेट?`;
+          } else if (lang === 'Hinglish') {
+            instructions = `Thanks ${extractedName}! Aapka pincode ${extractedPin} (${locationDisplay}) note kar liya.\n\nKaisa number chahiye? Koi pasandeeda digits ya budget?`;
           }
 
           await sendToGallabox(customerPhone, instructions, channelID);
@@ -989,14 +969,14 @@ export default async function handler(req, res) {
           }
           const greetName = (validParsedName || knownName) ? `Hi ${validParsedName || knownName}! ` : '';
           const lang = customerContext.language || 'English';
-          let errInvalid = `${greetName}The pincode *${parsed.pin}* is not valid. 😊\n\nPlease share a valid 6-digit PIN code to proceed.\n\nExample: _400001_`;
+          let errInvalid = `${greetName}The pincode *${parsed.pin}* doesn't look right. Could you send your 6-digit pincode again?`;
 
           if (lang === 'Hindi') {
-            errInvalid = `${greetName}यह पिनकोड *${parsed.pin}* valid नहीं है। 😊\n\nकृपया अपना सही 6-अंकों का पिनकोड भेजें।\n\nउदाहरण: _400001_`;
+            errInvalid = `${greetName}पिनकोड *${parsed.pin}* सही नहीं लग रहा। अपना 6 अंकों का पिनकोड एक बार फिर भेजेंगे?`;
           } else if (lang === 'Gujarati') {
-            errInvalid = `${greetName}આ પિનકોડ *${parsed.pin}* valid નથી. 😊\n\nકૃપા કરીને તમારો સાચો 6-આંકડાનો પિનકોડ મોકલો.\n\nઉદાહરણ: _400001_`;
+            errInvalid = `${greetName}પિનકોડ *${parsed.pin}* સાચો નથી લાગતો. તમારો 6 આંકડાનો પિનકોડ ફરી મોકલશો?`;
           } else if (lang === 'Marathi') {
-            errInvalid = `${greetName}हा पिनकोड *${parsed.pin}* valid नाही. 😊\n\nकृपया तुमचा योग्य ६-अंकी पिनकोड पाठवा.\n\nउदाहरण: _400001_`;
+            errInvalid = `${greetName}पिनकोड *${parsed.pin}* बरोबर वाटत नाही. तुमचा ६ अंकी पिनकोड पुन्हा पाठवाल का?`;
           }
 
           await sendToGallabox(customerPhone, errInvalid, channelID);
@@ -1009,13 +989,13 @@ export default async function handler(req, res) {
         await updateCustomerInfo(customerPhone, { name: validParsedName, selfProvidedName: true });
         customerContext.name = validParsedName;
         const lang = customerContext.language || 'English';
-        let askPin = `Hello ${validParsedName}! 😊 To check the best available VIP numbers and telecom circle delivery for your area, please share your *6-digit Pincode*.\n\nExample: _400001_`;
+        let askPin = `Hi ${validParsedName} 🙂 Could you share your 6-digit pincode too? I'll check what's available in your area.`;
         if (lang === 'Hindi') {
-          askPin = `नमस्ते ${validParsedName}! 😊 आपके एरिया में उपलब्ध बेस्ट VIP नंबर और डिलीवरी चेक करने के लिए कृपया अपना *6-अंकों का पिनकोड* भेजें।\n\nउदाहरण: _400001_`;
+          askPin = `नमस्ते ${validParsedName} 🙂 अपना 6 अंकों का पिनकोड भी बता दीजिए, आपके एरिया के नंबर देख लेती हूँ।`;
         } else if (lang === 'Gujarati') {
-          askPin = `નમસ્તે ${validParsedName}! 😊 તમારા વિસ્તાર માટે શ્રેષ્ઠ VIP નંબર્સ ચકાસવા માટે કૃપા કરીને તમારો *6-આંકડાનો પિનકોડ* મોકલો.\n\nઉદાહરણ: _400001_`;
+          askPin = `નમસ્તે ${validParsedName} 🙂 તમારો 6 આંકડાનો પિનકોડ પણ કહેશો? તમારા વિસ્તારના નંબર જોઈ લઉં.`;
         } else if (lang === 'Marathi') {
-          askPin = `नमस्ते ${validParsedName}! 😊 तुमच्या भागासाठी सर्वोत्तम VIP नंबर तपासण्यासाठी कृपया तुमचा *६-अंकी पिनकोड* पाठवा.\n\nउदाहरण: _400001_`;
+          askPin = `नमस्कार ${validParsedName} 🙂 तुमचा ६ अंकी पिनकोड पण सांगाल का? तुमच्या भागातले नंबर बघते.`;
         }
         await sendToGallabox(customerPhone, askPin, channelID);
         return res.status(200).json({ success: true, reason: 'awaiting_pincode_only' });
@@ -1023,14 +1003,16 @@ export default async function handler(req, res) {
 
       // Neither name nor pincode could be extracted
       const lang = customerContext.language || 'English';
-      let errReply = "To check the best available VIP numbers and telecom circle availability, please provide your *Name* and *6-digit Pincode* together. 😊\n\nExample: _Rahul 400001_";
+      let errReply = "Sorry, I didn't catch that. Could you send your name and 6-digit pincode together, like: _Rahul 400001_ 🙂";
 
       if (lang === 'Hindi') {
-        errReply = "आपके टेलीकॉम सर्कल में उपलब्ध बेस्ट VIP नंबर और डिलीवरी चेक करने के लिए, कृपया अपना *नाम* और *6-अंकों का पिनकोड* एक साथ लिखकर भेजें। 😊\n\nउदाहरण: _Rahul 400001_";
+        errReply = "माफ़ कीजिए, समझ नहीं पाई। अपना नाम और 6 अंकों का पिनकोड साथ में भेज दीजिए, जैसे: _Rahul 400001_ 🙂";
       } else if (lang === 'Gujarati') {
-        errReply = "તમારા ટેલિકોમ સર્કલમાં શ્રેષ્ઠ VIP નંબર અને ડિલિવરી ચકાસવા માટે, કૃપા કરીને તમારું *નામ* અને *6-આંકડાનો પિનકોડ* એકસાથે લખીને મોકલો. 😊\n\nઉદાહરણ: _Rahul 400001_";
+        errReply = "માફ કરશો, સમજાયું નહીં. તમારું નામ અને 6 આંકડાનો પિનકોડ સાથે મોકલશો, જેમ કે: _Rahul 400001_ 🙂";
       } else if (lang === 'Marathi') {
-        errReply = "तुमच्या टेलिकॉम सर्कलमध्ये उपलब्ध असलेले सर्वोत्तम VIP नंबर आणि डिलिव्हरी तपासण्यासाठी, कृपया तुमचे *नाव* आणि *६-अंकी पिनकोड* एकत्र लिहून पाठवा. 😊\n\nउदाहरण: _Rahul 400001_";
+        errReply = "माफ करा, समजलं नाही. तुमचं नाव आणि ६ अंकी पिनकोड एकत्र पाठवा, जसं: _Rahul 400001_ 🙂";
+      } else if (lang === 'Hinglish') {
+        errReply = "Sorry, samajh nahi payi. Apna naam aur 6-digit pincode saath me bhej dijiye, jaise: _Rahul 400001_ 🙂";
       }
 
       await sendToGallabox(customerPhone, errReply, channelID);
@@ -1058,13 +1040,15 @@ export default async function handler(req, res) {
       const lang = customerContext.language || 'English';
 
       if (!activeFilters || Object.keys(activeFilters).length === 0) {
-        let replyText = "Please make a search first, then type *'more'*! 😊\nExample: _req 99 two times_";
+        let replyText = "Tell me what kind of number you want first, then type *more* to see further options 🙂";
         if (lang === 'Hindi') {
-          replyText = "पहले कोई खोज करें, फिर *'more'* लिखें! 😊\nउदाहरण: _req 99 two times_";
+          replyText = "पहले बताइए कैसा नंबर चाहिए, फिर और देखने के लिए *more* लिखिए 🙂";
         } else if (lang === 'Gujarati') {
-          replyText = "પહેલા કોઈ શોધ કરો, પછી *'more'* લખો! 😊\nઉદાહરણ: _req 99 two times_";
+          replyText = "પહેલા કહો કેવો નંબર જોઈએ, પછી વધુ જોવા *more* લખો 🙂";
+        } else if (lang === 'Hinglish') {
+          replyText = "Pehle bataiye kaisa number chahiye, phir aur dekhne ke liye *more* likhiye 🙂";
         }
-        
+
         console.log('[Webhook] Show more requested but no active filters found.');
         await sendToGallabox(customerPhone, replyText, channelID);
         return res.status(200).json({ success: true, reason: 'no_active_filters' });
@@ -1101,14 +1085,14 @@ export default async function handler(req, res) {
           return res.status(200).json({ success: true, reason: 'show_more_sent' });
         } else {
           const noMoreMsg = lang === 'English'
-            ? "You've reached the end of the available numbers for this search! 🏁\n\nType *\"reset\"* to search with new requirements, or tell me your budget or preferred pattern! 😊"
-            : "Aap is search ke aakhiri page par pahunch gaye hain! 🏁\n\nNayi search ke liye *\"reset\"* type karein ya batayein aur kaisa number chahiye! 😊";
+            ? "That's all I have for this search. Want to try other digits or a different budget?"
+            : "Is search me itne hi the. Koi aur digits ya budget try karein?";
           await sendToGallabox(customerPhone, noMoreMsg, channelID);
           return res.status(200).json({ success: true, reason: 'no_more_results' });
         }
       } catch (err) {
         console.error('[Webhook] Show more error:', err.message);
-        const errMsg = "Could not load more numbers right now. Please try again in a moment! 🙏";
+        const errMsg = "Sorry, those didn't load. Could you try again in a minute? 🙏";
         await sendToGallabox(customerPhone, errMsg, channelID);
         return res.status(200).json({ success: true, reason: 'show_more_error' });
       }
@@ -1123,15 +1107,15 @@ export default async function handler(req, res) {
         const lang = customerContext.language || 'English';
 
         if (!product || !product.price) {
-          let errMsg = `❌ *${buyNumber}* nahi mila ya already sold out ho gaya hai.\n\nDobara search karo: _req ${buyNumber.slice(-4)}_`;
+          let errMsg = `Sorry, *${buyNumber}* abhi available nahi hai. Milte-julte dekhne ho to _req ${buyNumber.slice(-4)}_ likhiye.`;
           if (lang === 'English') {
-            errMsg = `❌ *${buyNumber}* was not found or is already sold out.\n\nPlease search again: _req ${buyNumber.slice(-4)}_`;
+            errMsg = `Sorry, *${buyNumber}* isn't available right now. To see similar ones, send _req ${buyNumber.slice(-4)}_`;
           } else if (lang === 'Hindi') {
-            errMsg = `❌ *${buyNumber}* नहीं मिला या पहले ही बिक चुका है।\n\nकृपया दोबारा खोजें: _req ${buyNumber.slice(-4)}_`;
+            errMsg = `माफ़ कीजिए, *${buyNumber}* अभी उपलब्ध नहीं है। मिलते-जुलते नंबर देखने के लिए _req ${buyNumber.slice(-4)}_ लिखिए।`;
           } else if (lang === 'Gujarati') {
-            errMsg = `❌ *${buyNumber}* મળ્યો નથી અથવા પહેલેથી જ વેચાઈ ગયો છે.\n\nકૃપા કરીને ફરીથી શોધો: _req ${buyNumber.slice(-4)}_`;
+            errMsg = `માફ કરશો, *${buyNumber}* હાલ ઉપલબ્ધ નથી. મળતા નંબર જોવા _req ${buyNumber.slice(-4)}_ લખો.`;
           } else if (lang === 'Marathi') {
-            errMsg = `❌ *${buyNumber}* आढळला नाही किंवा आधीच विकला गेला आहे.\n\nकृपया पुन्हा शोधा: _req ${buyNumber.slice(-4)}_`;
+            errMsg = `माफ करा, *${buyNumber}* सध्या उपलब्ध नाही. मिळतेजुळते नंबर पाहण्यासाठी _req ${buyNumber.slice(-4)}_ लिहा.`;
           }
           await sendToGallabox(customerPhone, errMsg, channelID);
           return res.status(200).json({ success: true });
@@ -1197,69 +1181,20 @@ export default async function handler(req, res) {
         }
 
         const cleanName = cleanCustomerName(customerContext.name);
-        const custName = cleanName ? `${cleanName} ji` : '';
+        const custName = cleanName ? ` ${cleanName} ji` : '';
+        const head = `📱 *${buyNumber}*\n\n${priceBreakdown}`;
         let caption = '';
         if (lang === 'Hindi') {
-          caption = `🎉 *शानदार चुनाव ${custName}!* यह VIP नंबर आपकी व्यक्तिगत और व्यापारिक पहचान को नई ऊँचाइयों पर ले जाएगा। ✨\n\n` +
-            `📱 नंबर: *${buyNumber}*\n\n` +
-            priceBreakdown +
-            `🛡️ *नंबरवाले का वादा:*\n` +
-            `1️⃣ 100% कानूनी MNP प्रक्रिया (TRAI अनुमोदित)\n` +
-            `2️⃣ 24 घंटे में WhatsApp पर UPC कोड और पक्का GST बिल\n` +
-            `3️⃣ किसी भी नजदीकी ऑपरेटर स्टोर (Jio/Airtel/Vi/BSNL) पर आधार से बायोमेट्रिक e-KYC\n` +
-            `4️⃣ 100% Money-Back Guarantee!\n\n` +
-            `🔒 *सुरक्षित ऑनलाइन भुगतान करने के लिए यहाँ क्लिक करें:*\n` +
-            `${checkoutLink}\n\n` +
-            `भुगतान के तुरंत बाद हमारी टीम आपसे संपर्क करेगी! 😊`;
+          caption = `बिल्कुल${custName} 👍\n\n${head}🔒 पेमेंट यहाँ कर सकते हैं:\n${checkoutLink}\n\nपेमेंट के बाद 24 वर्किंग घंटों में UPC कोड और GST बिल मिल जाएगा। फिर आधार लेकर किसी भी स्टोर पर पोर्ट करवा लीजिए। पोर्ट न हो पाया तो पूरे पैसे वापस। कुछ पूछना हो तो बताइए 🙂`;
         } else if (lang === 'Gujarati') {
-          caption = `🎉 *શ્રેષ્ઠ પસંદગી ${custName}!* આ VIP નંબર તમારા બિઝનેસ અને પર્સનાલિટીને નવી ઓળખ આપશે. ✨\n\n` +
-            `📱 નંબર: *${buyNumber}*\n\n` +
-            priceBreakdown +
-            `🛡️ *નંબરવાલે ગેરંટી:*\n` +
-            `1️⃣ 100% કાનૂની MNP પ્રક્રિયા\n` +
-            `2️⃣ 24 કલાકમાં WhatsApp પર UPC કોડ અને GST બિલ\n` +
-            `3️⃣ કોઈપણ નજીકના સ્ટોર પર આધાર દ્વારા e-KYC\n` +
-            `4️⃣ 100% Money-Back Guarantee!\n\n` +
-            `🔒 *સુરક્ષિત પેમેન્ટ કરવા માટે અહીં ક્લિક કરો:*\n` +
-            `${checkoutLink}\n\n` +
-            `કોઈપણ પ્રશ્ન હોય તો જણાવો! 😊`;
+          caption = `ચોક્કસ${custName} 👍\n\n${head}🔒 પેમેન્ટ અહીં કરી શકો છો:\n${checkoutLink}\n\nપેમેન્ટ પછી 24 વર્કિંગ કલાકમાં UPC કોડ અને GST બિલ મળી જશે. પછી આધાર લઈને કોઈ પણ સ્ટોર પર પોર્ટ કરાવી લો. પોર્ટ ન થાય તો પૂરા પૈસા પાછા. કંઈ પૂછવું હોય તો કહો 🙂`;
         } else if (lang === 'Marathi') {
-          caption = `🎉 *उत्कृष्ट निवड ${custName}!* हा VIP नंबर तुमच्या व्यवसायाला आणि व्यक्तिमत्त्वाला नवी प्रतिष्ठा मिळवून देईल. ✨\n\n` +
-            `📱 नंबर: *${buyNumber}*\n\n` +
-            priceBreakdown +
-            `🛡️ *नंबरवाले ची खात्री:*\n` +
-            `1️⃣ 100% कायदेशीर MNP प्रक्रिया\n` +
-            `2️⃣ 24 तासांत WhatsApp वर UPC कोड आणि GST बिल\n` +
-            `3️⃣ कोणत्याही जवळच्या ऑपरेटर स्टोअरमध्ये आधारने e-KYC\n` +
-            `4️⃣ 100% Money-Back Guarantee!\n\n` +
-            `🔒 *सुरक्षित पेमेंट करण्यासाठी खालील लिंकवर क्लिक करा:*\n` +
-            `${checkoutLink}\n\n` +
-            `पेमेंटनंतर लगेच प्रक्रिया सुरू होईल! 😊`;
+          caption = `नक्की${custName} 👍\n\n${head}🔒 पेमेंट इथे करू शकता:\n${checkoutLink}\n\nपेमेंटनंतर २४ वर्किंग तासांत UPC कोड आणि GST बिल मिळेल. मग आधार घेऊन कोणत्याही स्टोअरमध्ये पोर्ट करून घ्या. पोर्ट झालं नाही तर पूर्ण पैसे परत. काही विचारायचं असेल तर सांगा 🙂`;
         } else if (lang === 'English') {
-          caption = `🎉 *Congratulations ${custName}! Excellent Choice!* This VIP number will elevate your personal and professional identity. ✨\n\n` +
-            `📱 Number: *${buyNumber}*\n\n` +
-            priceBreakdown +
-            `🛡️ *The Numberwale Assurance:*\n` +
-            `1️⃣ 100% Legal MNP process compliant with TRAI regulations\n` +
-            `2️⃣ Digital delivery of Unique Porting Code (UPC) & GST invoice within 24 hours\n` +
-            `3️⃣ Biometric e-KYC with Aadhar at any local Jio, Airtel, Vi, or BSNL store\n` +
-            `4️⃣ 100% Money-Back Guarantee if porting fails\n\n` +
-            `🔒 *Click below to complete secure payment:*\n` +
-            `${checkoutLink}\n\n` +
-            `Our support executive will guide you right after booking! 😊`;
+          caption = `Sure${cleanName ? ` ${cleanName}` : ''} 👍\n\n${head}🔒 You can pay here:\n${checkoutLink}\n\nAfter payment you'll get the UPC code and GST invoice within 24 working hours. Then take your Aadhaar to any store to port it. If porting fails, you get a full refund. Anything you want to ask? 🙂`;
         } else {
           // Hinglish
-          caption = `🎉 *Congratulations ${custName}! Zabardast Choice!* Yeh VIP number aapki personal aur business identity dono ko royal bana dega. ✨\n\n` +
-            `📱 Number: *${buyNumber}*\n\n` +
-            priceBreakdown +
-            `🛡️ *Numberwale Promise:*\n` +
-            `1️⃣ 100% Legal MNP process (TRAI approved)\n` +
-            `2️⃣ 24 hours ke andar WhatsApp par Unique Porting Code (UPC) + Official GST invoice\n` +
-            `3️⃣ Nearest Jio/Airtel/Vi/BSNL store jakar Aadhar se biometric e-KYC\n` +
-            `4️⃣ 100% Money-Back Guarantee!\n\n` +
-            `🔒 *Secure online payment karne ke liye neeche click karein:*\n` +
-            `${checkoutLink}\n\n` +
-            `Payment complete hone ke baad hamari team aapse turant connect karegi! 😊`;
+          caption = `Bilkul${custName} 👍\n\n${head}🔒 Payment yahan kar sakte hain:\n${checkoutLink}\n\nPayment ke baad 24 working hours me UPC code aur GST bill mil jayega. Phir Aadhaar le kar kisi bhi store par port karwa lijiye. Port na ho paya to poore paise wapas. Kuch poochna ho to bataiye 🙂`;
         }
 
         await sendToGallabox(customerPhone, caption, channelID);
@@ -1271,15 +1206,15 @@ export default async function handler(req, res) {
       } catch (buyErr) {
         console.error('[Webhook] Buy intent error:', buyErr.message);
         const lang = customerContext.language || 'English';
-        let errMsg = `❌ Payment link generate nahi hua. Thodi der baad try karo.`;
+        let errMsg = `Sorry, payment link abhi ban nahi paya. Thodi der me dobara try karenge?`;
         if (lang === 'English') {
-          errMsg = `❌ Could not generate payment link. Please try again in a while.`;
+          errMsg = `Sorry, the payment link didn't generate just now. Could you try again in a bit?`;
         } else if (lang === 'Hindi') {
-          errMsg = `❌ पेमेंट लिंक जनरेट नहीं हो सका। कृपया कुछ समय बाद दोबारा प्रयास करें।`;
+          errMsg = `माफ़ कीजिए, पेमेंट लिंक अभी बन नहीं पाया। थोड़ी देर में दोबारा कोशिश करेंगे?`;
         } else if (lang === 'Gujarati') {
-          errMsg = `❌ પેમેન્ટ લિંક જનરેટ થઈ શકી નથી. કૃપા કરીને થોડીવાર પછી ફરી પ્રયાસ કરો.`;
+          errMsg = `માફ કરશો, પેમેન્ટ લિંક હમણાં બની નથી. થોડીવાર પછી ફરી પ્રયાસ કરશો?`;
         } else if (lang === 'Marathi') {
-          errMsg = `❌ पेमेंट लिंक जनरेट होऊ शकली नाही. कृपया थोड्या वेळाने पुन्हा प्रयत्न करा.`;
+          errMsg = `माफ करा, पेमेंट लिंक आत्ता तयार झाली नाही. थोड्या वेळाने पुन्हा प्रयत्न कराल का?`;
         }
         await sendToGallabox(customerPhone, errMsg, channelID);
         return res.status(200).json({ success: true });
@@ -1322,7 +1257,7 @@ export default async function handler(req, res) {
       const searchJSON = agentResult.searchJSON;
 
       if (!replyText || replyText.trim().length === 0) {
-        replyText = "Hi! How can I assist you with your VIP mobile number search today? 😊";
+        replyText = "Sure, how can I help? 🙂";
       }
 
       // Send reply

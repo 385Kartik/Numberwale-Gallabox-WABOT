@@ -67,11 +67,11 @@ export function isBotPaused(phone) {
  */
 export function isShowMoreIntent(message) {
   if (!message) return false;
-  const lower = message.toLowerCase().trim();
-  const showMorePatterns = [
-    'show more', 'more', 'next', 'aur dikhao', 'aur', 'next page',
-    'more numbers', 'aur numbers', 'and more', 'show next',
-    'aage', 'aage dikhao', 'more please', 'and next', 'page 2'
-  ];
-  return showMorePatterns.some(p => lower === p || lower.startsWith(p + ' '));
+  const lower = message.toLowerCase().replace(/[.!?,*_"']+/g, ' ').replace(/\s+/g, ' ').trim();
+  // The whole message must be a request for the next page: "aur kuch possible hai?"
+  // and "next step kya hai" are normal chat, not "show more".
+  const showMore = 'show more|show next|next page|and more|and next|more|next|aur|or|aage|page \\d+';
+  const filler = 'numbers?|options?|dikhao|dikhaiye|dikha do|dikao|bhejo|bhejiye|batao|bataiye|do|please|pls|plz|na|ji|send|show';
+  if (lower === 'or') return false;
+  return new RegExp(`^(?:please |pls )?(?:${showMore})(?: (?:${filler}))*$`).test(lower);
 }

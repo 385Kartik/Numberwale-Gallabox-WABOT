@@ -193,13 +193,16 @@ export function detectLanguage(text, prevLang = 'English') {
   }
 
   // 5. Roman Hindi / Hinglish indicators
-  const hinglishRegex = /\b(hai|hain|ho|kya|kyu|kyun|kaise|kaisa|kaisi|chahiye|chahie|batao|bataiye|dikhao|dikhaye|dekhna|milega|milegi|kitna|kitne|kitni|kam\s*karo|thoda|bhai|bhaiya|sirji|mujhe|humko|hume|mera|meri|mere|apna|apni|apne|kuch|achha|accha|shubh|janam|naam|bhejo|saste|hoga|hogi|hoge|lena|lenahai|dena|karna|wala|wali|wale|bhi|toh|aur|ek|do|teen|char|paanch|chhe|saat|aath|nau|das|shukriya|dhanyawad)\b/i;
+  const hinglishRegex = /\b(hai|hain|ho|kya|kyu|kyun|kaise|kaisa|kaisi|chahiye|chahie|batao|bataiye|dikhao|dikhaye|dekhna|milega|milegi|kitna|kitne|kitni|kam\s*karo|thoda|bhai|bhaiya|sirji|mujhe|humko|hume|mera|meri|mere|apna|apni|apne|kuch|achha|accha|shubh|janam|naam|bhejo|saste|hoga|hogi|hoge|lena|lenahai|dena|karna|wala|wali|wale|bhi|toh|aur|ek|do|teen|char|paanch|chhe|saat|aath|nau|das|shukriya|dhanyawad|bolo|boliye|bata|batado|nahi|nahin|nhi|soch|sochke|sochta|sochti|bataunga|batata|batati|mehenga|mehnga|mahanga|sasta|yaar|paisa|paise|milta|raha|rahi|rahe|gaya|gayi|gaye|abhi|tak|dedo|bekar)\b/i;
 
   if (hinglishRegex.test(lower)) {
     return 'Hinglish';
   }
 
-  // 6. If no Indian language keywords found -> English!
+  // 6. One or two words such as "last price" or "discount" say nothing about language: a Hinglish chat stays Hinglish
+  if (prevLang === 'Hinglish' && lower.split(/\s+/).length <= 2) return prevLang;
+
+  // 7. If no Indian language keywords found -> English!
   return 'English';
 }
 
