@@ -30,21 +30,35 @@ assert.equal(got[0].path, '/webhooks/whatsapp/+919222222007');
 assert.equal(got[0].echo.field, 'smb_message_echoes');
 const e = got[0].echo.value.message_echoes[0];
 assert.deepEqual([e.from, e.to, e.to_user_id, e.type, e.timestamp], ['919222222007', '910000000001', 'IN.1234567890', 'text', '1798279200']);
-assert.match(await shown(reply({ type: 'image', image: { caption: 'New list', path: 'https://files.example/a.png' } })), /Photo\nNew list\nhttps:\/\/files\.example\/a\.png/);
-assert.match(await shown(reply({ type: 'document', document: { filename: 'bill.pdf', path: 'https://files.example/b.pdf' } })), /Document: bill\.pdf\nhttps/);
-assert.equal(await shown(reply({ type: 'template', template: { body: 'Offer', footer: 'Team', buttons: [{ text: 'Buy' }] } })), 'Offer\n\nTeam\n\n[Buy]');
+const echoOf = async (body) => { got.length = 0; await mirrorToChatBox(body); return got[0]?.echo.value.message_echoes[0]; };
+const png = 'https://files.gallabox.com/a.png';
+let m = await echoOf(reply({ type: 'image', image: { caption: 'New *list*', path: png, filename: 'a.png' } }));
+assert.deepEqual([m.type, m.image], ['image', { link: png, filename: 'a.png', caption: 'New **list**' }]);
+m = await echoOf(reply({ type: 'document', document: { filename: 'bill.pdf', path: 'https://files.gallabox.com/b.pdf' } }));
+assert.deepEqual([m.type, m.document], ['document', { link: 'https://files.gallabox.com/b.pdf', filename: 'bill.pdf' }]);
+
+const template = (header, over) => reply({ type: 'template', template: { header, body: 'Offer', footer: 'Team', buttons: [{ text: 'Buy' }] } }, over);
+assert.equal(await shown(template()), 'Offer\n\nTeam\n\n[Buy]');
+assert.equal(await shown(template({ type: 'text', text: 'Hello' })), 'Hello\n\nOffer\n\nTeam\n\n[Buy]');
+assert.equal((await echoOf(template())).automatic, undefined, 'a template sent by a person is a normal reply');
+m = await echoOf(template({ type: 'image', image: { path: png } }, { senderType: 'System' }));
+assert.deepEqual([m.type, m.image.link, m.image.caption, m.automatic], ['image', png, 'Offer\n\nTeam\n\n[Buy]', true]);
+
 assert.equal(await shown(reply({ type: 'interactive', interactive: { type: 'button', body: { text: 'Pick' }, action: { buttons: [{ reply: { title: 'Yes' } }, { reply: { title: 'No' } }] } } })), 'Pick\n\n[Yes] [No]');
 assert.equal(await shown(reply({ type: 'interactive', interactive: { type: 'list', body: { text: 'Pick' }, action: { button: 'Open', sections: [{ rows: [{ title: 'A' }] }] } } })), 'Pick\n\n[A]');
+m = await echoOf(reply({ type: 'reaction', reaction: { emoji: '👍', message_id: 'wamid.OLD' } }));
+assert.deepEqual([m.type, m.text.body, m.context.id], ['text', '👍', 'wamid.OLD']);
+assert.equal(await shown(reply({ type: 'sticker', sticker: {} })), '[sticker]', 'an unknown kind is still visible');
+assert.equal((await echoOf(reply({ type: 'text', text: { body: 'x' }, status: 'failed', errs: [{ code: 1, title: 'Not on WhatsApp' }] }))).failed, 'Not on WhatsApp');
+assert.equal((await echoOf(reply({ type: 'text', text: { body: 'x' }, status: 'failed' }))).failed, 'Not delivered (Gallabox)');
 
 const skipped = {
   'customer message': { channelId: 'c', whatsapp: { id: 'wamid.X', from: '910000000001', type: 'text', text: { body: 'hi' } } },
-  'failed message': reply({ type: 'text', text: { body: 'x' }, status: 'failed' }),
-  'automatic template': reply({ type: 'template', template: { body: 'Missed call' } }, { senderType: 'System' }),
-  'reaction': reply({ type: 'reaction', reaction: { emoji: '👍' } }),
+  'removed reaction': reply({ type: 'reaction', reaction: { emoji: '' } }),
   'other number': text('x', { channelId: 'other' }),
   'no WhatsApp id': reply({ id: undefined, type: 'text', text: { body: 'x' } }),
 };
-for (const [name, body] of Object.entries(skipped)) assert.equal(await shown(body), undefined, name);
+for (const [name, body] of Object.entries(skipped)) assert.equal(await echoOf(body), undefined, name);
 for (const odd of [undefined, null, {}, 'text', { whatsapp: null }, { whatsapp: { to: '1', id: 'wamid.1' } }]) assert.equal(toEcho(odd, '91'), null);
 
 got.length = 0; failNext = 1; // the first try fails, order must stay
