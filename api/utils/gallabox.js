@@ -5,6 +5,7 @@
 import { storeBotMessageId, getGlobalBotConfig } from './analytics.js';
 import { randomUUID } from 'crypto';
 import axios from 'axios';
+import { currentChat, sendChatBoxText, sendChatBoxDocument, setChatBoxLabel } from './chatbox.js';
 
 function getCredentials() {
   return {
@@ -50,6 +51,19 @@ export async function sendToGallabox(phone, text, channelId) {
     }
   }
 
+  const cleanBody = (text || '')
+    .replace(/(?:<think>[\s\S]*?<\/think>|<think>[\s\S]*$)/gi, '')
+    .replace(/<\/?think>/gi, '')
+    .trim();
+
+  if (!cleanBody) {
+    console.warn(`[Gallabox] ⚠️ Empty message text for ${phone} after think check — skipping send.`);
+    return;
+  }
+
+  const chat = currentChat();
+  if (chat) return sendChatBoxText(chat, cleanBody);
+
   const { apiKey, apiSecret, channelId: defaultChannelId } = getCredentials();
   const chId = channelId || defaultChannelId;
 
@@ -64,16 +78,6 @@ export async function sendToGallabox(phone, text, channelId) {
   storeBotMessageId(phone, botLocalMsgId).catch(e =>
     console.error('[Gallabox] storeBotMessageId failed:', e.message)
   );
-
-  const cleanBody = (text || '')
-    .replace(/(?:<think>[\s\S]*?<\/think>|<think>[\s\S]*$)/gi, '')
-    .replace(/<\/?think>/gi, '')
-    .trim();
-
-  if (!cleanBody) {
-    console.warn(`[Gallabox] ⚠️ Empty message text for ${phone} after think check — skipping send.`);
-    return;
-  }
 
   let retries = 3;
   const t0Send = Date.now();
@@ -210,6 +214,9 @@ async function setGallaboxTags(phone, tagNames) {
  * @param {string} tagName - tag name key from GALLABOX_TAGS (e.g. "BOT_ACTIVE")
  */
 export async function addGallaboxTag(phone, tagName) {
+  const chat = currentChat();
+  if (chat) return setChatBoxLabel(chat, tagName, true);
+
   const { apiKey, apiSecret, accountId } = getCredentials();
   if (!apiKey || !apiSecret || !accountId || !phone || !tagName) return;
 
@@ -265,6 +272,9 @@ export async function addGallaboxTag(phone, tagName) {
  * @param {string} tagName - tag name key from GALLABOX_TAGS (e.g. "BOT_ACTIVE")
  */
 export async function removeGallaboxTag(phone, tagName) {
+  const chat = currentChat();
+  if (chat) return setChatBoxLabel(chat, tagName, false);
+
   const { apiKey, apiSecret, accountId } = getCredentials();
   if (!apiKey || !apiSecret || !accountId || !phone || !tagName) return;
 
@@ -340,6 +350,11 @@ export async function sendGallaboxDocument(phone, documentUrl, filename, caption
     }
   }
 
+  const safeFilename = String(filename || 'document.pdf').replace(/[\/\\]/g, '-');
+
+  const chat = currentChat();
+  if (chat) return sendChatBoxDocument(chat, documentUrl, safeFilename, caption);
+
   const { apiKey, apiSecret, channelId: defaultChannelId } = getCredentials();
   const chId = channelId || defaultChannelId;
 
@@ -352,8 +367,6 @@ export async function sendGallaboxDocument(phone, documentUrl, filename, caption
   storeBotMessageId(phone, botLocalMsgId).catch(e =>
     console.error('[Gallabox] storeBotMessageId failed:', e.message)
   );
-
-  const safeFilename = String(filename || 'document.pdf').replace(/[\/\\]/g, '-');
 
   let retries = 3;
   const t0Send = Date.now();

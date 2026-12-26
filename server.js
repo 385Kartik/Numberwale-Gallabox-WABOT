@@ -4,6 +4,7 @@ import cors from 'cors';
 
 // Import route handlers
 import webhookHandler from './api/webhook.js';
+import { chatboxWebhook } from './api/chatbox-webhook.js';
 import analyticsHandler from './api/analytics.js';
 import botControlHandler from './api/admin/bot-control.js';
 import { ensureSlotsBuilt } from './api/utils/aiParser.js';
@@ -13,7 +14,8 @@ const PORT = process.env.PORT || 3001;
 
 // Global Middleware
 app.use(cors());
-app.use(express.json());
+// ChatBox signs the exact bytes it sends, so they are kept next to the parsed body
+app.use(express.json({ verify: (req, _res, bytes) => { req.rawBody = bytes; } }));
 app.use(express.urlencoded({ extended: true }));
 app.use(sanitizeInput);
 
@@ -28,6 +30,7 @@ app.get('/', (req, res) => {
 
 // API Routes
 app.post('/api/webhook', webhookHandler);
+app.post('/api/webhook/chatbox', chatboxWebhook());
 app.get('/api/analytics', analyticsHandler);
 app.all('/api/admin/bot-control', botControlHandler);
 app.all('/api/admin/bot-status', botControlHandler);
