@@ -33,7 +33,7 @@ Object.assign(process.env, {
 delete process.env.MONGODB_URI;
 delete process.env.ALLOWED_PHONES;
 
-const { chatboxTeamWebhook, chatboxWebhook, toGallabox } = await import('../api/chatbox-webhook.js');
+const { answersInChatBox, chatboxTeamWebhook, chatboxWebhook, leaveToChatBox, toGallabox } = await import('../api/chatbox-webhook.js');
 const { toMarkdown, currentChat, runInChat } = await import('../api/utils/chatbox.js');
 const gallabox = await import('../api/utils/gallabox.js');
 const { default: webhookHandler } = await import('../api/webhook.js');
@@ -78,7 +78,51 @@ const messages = () => calls.filter(c => c.path === '/api/v1/accounts/10/convers
 const opened = () => calls.some(c => c.path.endsWith('/toggle_status') && c.body.status === 'open');
 const reset = () => { calls.length = 0; handled.length = 0; };
 
+const inTeam = (over) => event({ account: { id: 7 }, inbox: { id: 13 }, ...over });
+const teamPost = (e) => post('/team-fake', e, { secret: 'team-secret' });
+async function asEva(numbers, run) {
+  Object.assign(process.env, { CHATBOX_EVA_NUMBERS: numbers, CHATBOX_ACCOUNT_ID: '7', CHATBOX_EVA_INBOX_ID: '13' });
+  try { await run(); } finally {
+    Object.assign(process.env, { CHATBOX_EVA_NUMBERS: '', CHATBOX_ACCOUNT_ID: '10', CHATBOX_EVA_INBOX_ID: '' });
+  }
+}
+function fromGallabox(whatsapp, channelId = 'c') {
+  let passed = false;
+  leaveToChatBox({ body: { channelId, whatsapp } }, { status: () => ({ json: () => {} }) }, () => { passed = true; });
+  return passed;
+}
+
 const tests = {
+  async 'Eva stays on Gallabox until numbers and a team token are set'() {
+    assert.equal(answersInChatBox('910000000001'), false);
+    process.env.CHATBOX_EVA_NUMBERS = 'all'; // token still belongs to the other account
+    assert.equal(answersInChatBox('910000000001'), false);
+    assert.equal(fromGallabox({ from: '910000000001' }), true);
+    process.env.CHATBOX_EVA_NUMBERS = '';
+  },
+  async 'a trial number is answered in ChatBox and left alone on Gallabox'() {
+    await asEva('+91 0000000001', async () => {
+      reset();
+      await teamPost(inTeam());
+      assert.ok(await until(() => handled.length === 1));
+      assert.equal(handled[0].chat, 55);
+      assert.equal(handled[0].body.channelId, 'chatbox');
+      assert.equal(fromGallabox({ from: '910000000001' }), false);
+      assert.equal(fromGallabox({ from: '910000000002' }), true);
+      assert.equal(fromGallabox({ from: '910000000001' }, 'another number'), true);
+      assert.equal(fromGallabox({ to: '910000000001' }), true);
+    });
+  },
+  async 'other customers and other inboxes are not answered in ChatBox'() {
+    await asEva('910000000002', async () => {
+      reset();
+      assert.equal((await teamPost(inTeam())).body.skipped, 'customer message');
+    });
+    await asEva('all', async () => {
+      assert.equal((await teamPost(inTeam({ inbox: { id: 14 } }))).body.skipped, 'customer message');
+      assert.equal(handled.length, 0);
+    });
+  },
   async 'only a correctly signed, fresh event of our account is accepted'() {
     assert.equal((await post('/fake', event(), { secret: 'wrong' })).status, 401);
     assert.equal((await post('/fake', event(), { age: 600 })).status, 401);

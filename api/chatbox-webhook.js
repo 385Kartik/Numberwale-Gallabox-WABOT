@@ -70,25 +70,62 @@ export const chatboxWebhook = (answer = webhookHandler) => async (req, res) => {
   });
 };
 
+/**
+ * Whether Eva answers this customer from the team's ChatBox account instead of Gallabox.
+ * CHATBOX_EVA_NUMBERS is empty (nobody), "all", or a comma-separated list for a trial.
+ */
+export function answersInChatBox(phone) {
+  const { CHATBOX_EVA_NUMBERS: list = '', CHATBOX_TEAM_ACCOUNT_ID: team } = process.env;
+  const { accountId, token } = chatboxConfig();
+  // Without a token of the team account Eva could not reply there, so Gallabox keeps the chat
+  if (!team || String(accountId) !== String(team) || !token) return false;
+  const numbers = list.split(',').map(n => n.trim().toLowerCase());
+  return numbers.includes('all') || numbers.some(n => n && n.replace(/\D/g, '') === String(phone).replace(/\D/g, ''));
+}
+
+/** Runs before webhook.js: a customer Eva answers in ChatBox must not get a second reply through Gallabox. */
+export function leaveToChatBox(req, res, next) {
+  const { channelId, whatsapp } = req.body || {};
+  const { GALLABOX_CHANNEL_ID: shared } = process.env;
+  const fromCustomer = whatsapp?.from && (!shared || channelId === shared);
+  if (fromCustomer && answersInChatBox(whatsapp.from)) return res.status(200).json({ success: true, skipped: 'answered in ChatBox' });
+  next();
+}
+
 // POST /api/webhook/chatbox/team: the team's own ChatBox account, while its number is shared with Gallabox.
-// Eva answers these customers through Gallabox, which never hears of replies sent from ChatBox.
-// Here such a reply only pauses her, the same way as one sent from Gallabox. Customer messages are ignored.
+// Eva answers most of these customers through Gallabox, which never hears of replies sent from ChatBox,
+// so such a reply only pauses her. For CHATBOX_EVA_NUMBERS she also reads and answers in ChatBox.
 export const chatboxTeamWebhook = (answer = webhookHandler) => async (req, res) => {
-  const { CHATBOX_TEAM_ACCOUNT_ID: accountId, CHATBOX_TEAM_WEBHOOK_SECRET: secret } = process.env;
+  const { CHATBOX_TEAM_ACCOUNT_ID: accountId, CHATBOX_TEAM_WEBHOOK_SECRET: secret, CHATBOX_EVA_INBOX_ID: inboxId } = process.env;
   if (!accountId || !secret) return res.status(503).json({ error: 'ChatBox team account is not set up yet' });
   if (!isSigned(req, secret)) return res.status(401).json({ error: 'Invalid signature' });
 
   const event = req.body;
   if (String(event?.account?.id) !== String(accountId)) return res.status(403).json({ error: 'Other account' });
-  const { skip, body, byTeam } = toGallabox(event);
-  if (!byTeam) return res.status(200).json({ success: true, skipped: skip || 'customer message' });
+  const { skip, conversationId, body, byTeam } = toGallabox(event);
+  if (skip) return res.status(200).json({ success: true, skipped: skip });
+
+  const inChatBox = answersInChatBox(body.whatsapp.from || body.whatsapp.to);
+  // Other inboxes of the account (like imported old chats) are never answered
+  const wrongInbox = inboxId && String(event.inbox?.id) !== String(inboxId);
+  if (!byTeam && (!inChatBox || wrongInbox)) return res.status(200).json({ success: true, skipped: 'customer message' });
+
+  if (seen.has(event.id)) return res.status(200).json({ success: true, skipped: 'already handled' });
+  seen.add(event.id);
+  if (seen.size > 5000) seen.delete(seen.values().next().value);
 
   res.status(200).json({ success: true });
+  const result = { status: () => result, json: () => result, setHeader: () => result };
+  const chat = { conversationId };
   try {
-    const { channelId, ...message } = body; // Eva's own channel is used if she has to answer "#bot on"
-    const result = { status: () => result, json: () => result, setHeader: () => result };
-    await answer({ method: 'POST', headers: {}, body: message }, result);
+    if (inChatBox) {
+      await runInChat(chat, () => answer({ method: 'POST', headers: {}, body }, result));
+    } else {
+      const { channelId, ...message } = body; // Eva's own channel is used if she has to answer "#bot on"
+      await answer({ method: 'POST', headers: {}, body: message }, result);
+    }
   } catch (err) {
-    console.error(`[ChatBox] ❌ Eva not paused for chat ${event.conversation.id}: ${err.message}`);
+    console.error(`[ChatBox] ❌ Chat ${conversationId}: ${err.message}`);
+    if (inChatBox && !byTeam) await openChat(chat);
   }
 };
