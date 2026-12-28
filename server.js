@@ -4,7 +4,7 @@ import cors from 'cors';
 
 // Import route handlers
 import webhookHandler from './api/webhook.js';
-import { chatboxWebhook } from './api/chatbox-webhook.js';
+import { chatboxTeamWebhook, chatboxWebhook } from './api/chatbox-webhook.js';
 import { chatboxMirror } from './api/utils/chatbox-mirror.js';
 import analyticsHandler from './api/analytics.js';
 import botControlHandler from './api/admin/bot-control.js';
@@ -32,6 +32,7 @@ app.get('/', (req, res) => {
 // API Routes
 app.post('/api/webhook', chatboxMirror, webhookHandler);
 app.post('/api/webhook/chatbox', chatboxWebhook());
+app.post('/api/webhook/chatbox/team', chatboxTeamWebhook());
 app.get('/api/analytics', analyticsHandler);
 app.all('/api/admin/bot-control', botControlHandler);
 app.all('/api/admin/bot-status', botControlHandler);

@@ -69,3 +69,26 @@ export const chatboxWebhook = (answer = webhookHandler) => async (req, res) => {
     }
   });
 };
+
+// POST /api/webhook/chatbox/team: the team's own ChatBox account, while its number is shared with Gallabox.
+// Eva answers these customers through Gallabox, which never hears of replies sent from ChatBox.
+// Here such a reply only pauses her, the same way as one sent from Gallabox. Customer messages are ignored.
+export const chatboxTeamWebhook = (answer = webhookHandler) => async (req, res) => {
+  const { CHATBOX_TEAM_ACCOUNT_ID: accountId, CHATBOX_TEAM_WEBHOOK_SECRET: secret } = process.env;
+  if (!accountId || !secret) return res.status(503).json({ error: 'ChatBox team account is not set up yet' });
+  if (!isSigned(req, secret)) return res.status(401).json({ error: 'Invalid signature' });
+
+  const event = req.body;
+  if (String(event?.account?.id) !== String(accountId)) return res.status(403).json({ error: 'Other account' });
+  const { skip, body, byTeam } = toGallabox(event);
+  if (!byTeam) return res.status(200).json({ success: true, skipped: skip || 'customer message' });
+
+  res.status(200).json({ success: true });
+  try {
+    const { channelId, ...message } = body; // Eva's own channel is used if she has to answer "#bot on"
+    const result = { status: () => result, json: () => result, setHeader: () => result };
+    await answer({ method: 'POST', headers: {}, body: message }, result);
+  } catch (err) {
+    console.error(`[ChatBox] ❌ Eva not paused for chat ${event.conversation.id}: ${err.message}`);
+  }
+};

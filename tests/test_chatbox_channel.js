@@ -27,14 +27,16 @@ const stubUrl = `http://127.0.0.1:${stubServer.address().port}`;
 
 Object.assign(process.env, {
   CHATBOX_URL: stubUrl, CHATBOX_ACCOUNT_ID: '10', CHATBOX_BOT_TOKEN: 'test-token', CHATBOX_WEBHOOK_SECRET: 'test-secret',
+  CHATBOX_TEAM_ACCOUNT_ID: '7', CHATBOX_TEAM_WEBHOOK_SECRET: 'team-secret',
   MAIN_API_URL: stubUrl, ADMIN_API_URL: stubUrl, GALLABOX_API_KEY: 'k', GALLABOX_API_SECRET: 's', GALLABOX_ACCOUNT_ID: 'a', GALLABOX_CHANNEL_ID: 'c',
 });
 delete process.env.MONGODB_URI;
 delete process.env.ALLOWED_PHONES;
 
-const { chatboxWebhook, toGallabox } = await import('../api/chatbox-webhook.js');
+const { chatboxTeamWebhook, chatboxWebhook, toGallabox } = await import('../api/chatbox-webhook.js');
 const { toMarkdown, currentChat, runInChat } = await import('../api/utils/chatbox.js');
 const gallabox = await import('../api/utils/gallabox.js');
+const { default: webhookHandler } = await import('../api/webhook.js');
 
 const keepBytes = express.json({ verify: (req, _res, bytes) => { req.rawBody = bytes; } });
 const handled = [];
@@ -46,6 +48,9 @@ app.post('/fake', chatboxWebhook(async req => {
   handled.push({ body: req.body, chat: currentChat()?.conversationId });
   if (crash) throw new Error('test crash');
 }));
+app.post('/team', chatboxTeamWebhook());
+app.post('/team-fake', chatboxTeamWebhook(async req => { handled.push({ body: req.body, chat: currentChat()?.conversationId }); }));
+app.post('/gallabox', webhookHandler);
 const server = await listen(app);
 
 const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -133,6 +138,41 @@ const tests = {
     calls.length = 0;
     await post('/real', event({ conversation: who, content: 'ok thanks' }));
     await wait(1500);
+    assert.equal(messages().length, 0);
+  },
+  async 'team account: only a staff reply counts, and only when signed for that account'() {
+    const team = { account: { id: 7 } }, staff = { ...team, message_type: 'outgoing', sender: { type: 'user' } };
+    const key = { secret: 'team-secret' };
+    assert.equal((await post('/team-fake', event(staff))).status, 401);
+    assert.equal((await post('/team-fake', event({ ...staff, account: { id: 10 } }), key)).status, 403);
+    for (const e of [event(team), event({ ...staff, sender: null }), event({ ...staff, private: true }), event({ ...staff, additional_attributes: { template_params: {} } })])
+      assert.ok((await post('/team-fake', e, key)).body.skipped);
+    assert.equal(handled.length, 0);
+    await post('/team-fake', event(staff), key);
+    assert.equal(handled.length, 1);
+    assert.equal(handled[0].chat, undefined);
+    assert.equal(handled[0].body.whatsapp.to, '910000000001');
+    assert.equal(handled[0].body.channelId, undefined);
+  },
+  async 'team account: a staff reply in ChatBox keeps Eva silent on Gallabox'() {
+    const axios = (await import('axios')).default;
+    const sent = [];
+    const id = axios.interceptors.request.use(c => {
+      if (!c.url.includes('gallabox.com')) return c;
+      if (c.url.endsWith('/messages/whatsapp')) sent.push(JSON.stringify(c.data));
+      c.adapter = async () => ({ data: [], status: 200, headers: {}, config: c }); return c;
+    });
+    const ask = phone => post('/gallabox', { event: 'Message.received', whatsapp: { from: phone, type: 'text', text: { body: 'agent' } } });
+    await ask('910000000004');
+    assert.ok(await until(() => sent.length), 'Eva answers when no one replied');
+    sent.length = 0;
+    const who = { id: 56, status: 'open', meta: { sender: { name: 'T', phone_number: '+910000000003' } } };
+    await post('/team', event({ account: { id: 7 }, conversation: who, message_type: 'outgoing', sender: { type: 'user' }, content: 'Main dekh raha hu' }), { secret: 'team-secret' });
+    await wait(300);
+    assert.equal((await ask('910000000003')).body.reason, 'bot_paused');
+    await wait(500);
+    axios.interceptors.request.eject(id);
+    assert.equal(sent.length, 0);
     assert.equal(messages().length, 0);
   },
   async 'a reply is retried after a server error'() {
