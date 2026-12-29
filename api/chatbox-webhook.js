@@ -2,7 +2,9 @@
 // Checks the signature, then passes the message to the same webhook.js that serves Gallabox.
 import { createHmac, timingSafeEqual } from 'crypto';
 import webhookHandler from './webhook.js';
-import { chatboxConfig, openChat, runInChat } from './utils/chatbox.js';
+import { answersInChatBox, chatboxConfig, openChat, runInChat } from './utils/chatbox.js';
+
+export { answersInChatBox };
 
 const MAX_AGE_SECONDS = 5 * 60;
 const seen = new Set();
@@ -69,19 +71,6 @@ export const chatboxWebhook = (answer = webhookHandler) => async (req, res) => {
     }
   });
 };
-
-/**
- * Whether Eva answers this customer from the team's ChatBox account instead of Gallabox.
- * CHATBOX_EVA_NUMBERS is empty (nobody), "all", or a comma-separated list for a trial.
- */
-export function answersInChatBox(phone) {
-  const { CHATBOX_EVA_NUMBERS: list = '', CHATBOX_TEAM_ACCOUNT_ID: team } = process.env;
-  const { accountId, token } = chatboxConfig();
-  // Without a token of the team account Eva could not reply there, so Gallabox keeps the chat
-  if (!team || String(accountId) !== String(team) || !token) return false;
-  const numbers = list.split(',').map(n => n.trim().toLowerCase());
-  return numbers.includes('all') || numbers.some(n => n && n.replace(/\D/g, '') === String(phone).replace(/\D/g, ''));
-}
 
 /** Runs before webhook.js: a customer Eva answers in ChatBox must not get a second reply through Gallabox. */
 export function leaveToChatBox(req, res, next) {

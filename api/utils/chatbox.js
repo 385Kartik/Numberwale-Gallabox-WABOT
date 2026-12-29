@@ -19,6 +19,19 @@ export function chatboxConfig() {
   };
 }
 
+/**
+ * Whether Eva answers this customer from the team's ChatBox account instead of Gallabox.
+ * CHATBOX_EVA_NUMBERS is empty (nobody), "all", or a comma-separated list for a trial.
+ */
+export function answersInChatBox(phone) {
+  const { CHATBOX_EVA_NUMBERS: list = '', CHATBOX_TEAM_ACCOUNT_ID: team } = process.env;
+  const { accountId, token } = chatboxConfig();
+  // Without a token of the team account Eva could not reply there, so Gallabox keeps the chat
+  if (!team || String(accountId) !== String(team) || !token) return false;
+  const numbers = list.split(',').map(n => n.trim().toLowerCase());
+  return numbers.includes('all') || numbers.some(n => n && n.replace(/\D/g, '') === String(phone).replace(/\D/g, ''));
+}
+
 /** ChatBox reads Markdown, where Eva's WhatsApp-style *bold* would come out as italics. */
 export function toMarkdown(text) {
   return String(text).replace(/(?<![*\w])\*(?=[^\s*])([^*\n]+?)(?<=\S)\*(?![*\w])/g, '**$1**');

@@ -111,6 +111,9 @@ const tests = {
       assert.equal(fromGallabox({ from: '910000000002' }), true);
       assert.equal(fromGallabox({ from: '910000000001' }, 'another number'), true);
       assert.equal(fromGallabox({ to: '910000000001' }), true);
+      reset();
+      await gallabox.sendToGallabox('910000000001', 'Hi', 'c'); // e.g. "#bot on" typed in Gallabox
+      assert.equal(calls.length, 0);
     });
   },
   async 'other customers and other inboxes are not answered in ChatBox'() {

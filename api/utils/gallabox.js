@@ -5,7 +5,7 @@
 import { storeBotMessageId, getGlobalBotConfig } from './analytics.js';
 import { randomUUID } from 'crypto';
 import axios from 'axios';
-import { currentChat, sendChatBoxText, sendChatBoxDocument, setChatBoxLabel } from './chatbox.js';
+import { answersInChatBox, currentChat, sendChatBoxText, sendChatBoxDocument, setChatBoxLabel } from './chatbox.js';
 
 function getCredentials() {
   return {
@@ -63,6 +63,8 @@ export async function sendToGallabox(phone, text, channelId) {
 
   const chat = currentChat();
   if (chat) return sendChatBoxText(chat, cleanBody);
+  // Such a customer only hears from Eva in ChatBox, even when a Gallabox event started this
+  if (answersInChatBox(phone)) return;
 
   const { apiKey, apiSecret, channelId: defaultChannelId } = getCredentials();
   const chId = channelId || defaultChannelId;
@@ -354,6 +356,7 @@ export async function sendGallaboxDocument(phone, documentUrl, filename, caption
 
   const chat = currentChat();
   if (chat) return sendChatBoxDocument(chat, documentUrl, safeFilename, caption);
+  if (answersInChatBox(phone)) return;
 
   const { apiKey, apiSecret, channelId: defaultChannelId } = getCredentials();
   const chId = channelId || defaultChannelId;
